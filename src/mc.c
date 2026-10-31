@@ -561,7 +561,8 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 		// print energies
 		if (fe != NULL && iprinte == parms->nprinte && ok>-1)
 		{
-			PrintEnergies(fe,parms->npol,istep,p);
+			if (parms->ehbond) { double ehb = HBondEnergy(p,pot,parms->npol,parms->nosidechains); PrintEnergies(fe,parms->npol,istep,p,&ehb); }
+			else PrintEnergies(fe,parms->npol,istep,p,NULL);
 			fflush(fe);
 			iprinte = 0;
 		}

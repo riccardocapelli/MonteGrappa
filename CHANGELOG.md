@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Keyword `ehbond` (with `hb`): the energy file gets a seventh column with the energy of the hydrogen bonds, which is part of the pair energy, recomputed from scratch at each line with the rules of the pair energy. With the dihedral energy, already a column, it lets the strength of the hydrogen bonds and of the dihedrals be reweighted from one simulation. Without the keyword the output is unchanged.
+
 ## 2.0 (2026)
 
 A review of the whole code of MonteGrappa 1.3: bug fixes (several of them

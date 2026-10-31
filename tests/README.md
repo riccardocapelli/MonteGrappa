@@ -13,7 +13,7 @@ directory, whose path is printed.
 | group | what it checks |
 |---|---|
 | `errors` | wrong input (no `Temp`, wrong `nchains`, unknown `op_minim`, `op_allreplicas` without MPI, too long file name, missing checkpoint, periodic box too small, shells with a periodic box) stops with a message |
-| `regression` | fixed-seed runs (CA Go model, full atom with rotamers, three chains with cluster moves, two chains with H fields and all moves, hydrogen bonds with splice, potential optimisation) against `tests/reference`, with a small numerical tolerance |
+| `regression` | fixed-seed runs (CA Go model, full atom with rotamers, three chains with cluster moves, two chains with H fields and all moves, hydrogen bonds with splice, potential optimisation) against `tests/reference`, with a small numerical tolerance; `ehbond` adds the column of the hydrogen bonds without changing the trajectory, equals the pair energy when only the donor-acceptor pairs interact, and needs `hb` |
 | `echeck` | every move type on five systems with the keyword `echeck`, with the automatic and the forced cell list: the incremental energy, the backup copy `oldp`, the cell list and the sidechains (each where its rotamer puts it) must agree with a full recalculation after every move |
 | `restart` | a run restarted from its checkpoint gives the same energy file, observables, trajectory and final structure, bit by bit (also a dcd trajectory, whose last frame was cut by the interruption); an optimization of the potential restarted in its second run gives the same files, potentials and chi2 |
 | `cells` | cell list on and off give identical trajectories |

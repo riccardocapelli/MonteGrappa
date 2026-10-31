@@ -520,6 +520,63 @@ static double EnergyPairAtoms(struct s_polymer *p, struct s_potential *u, int i,
 }
 
 /********************************************************************
+ Energy of the hydrogen bonds (keyword hb), i.e. the part of the pair
+ energy of the donor-acceptor pairs of sidechain atoms, recomputed from
+ scratch with the same rules as EnergyPairAtoms (keyword ehbond: a
+ column of the energy file, for reweighting the hydrogen bonds)
+ ********************************************************************/
+double HBondEnergy(struct s_polymer *p, struct s_potential *u, int npol, int nosidechains)
+{
+	int ci,cj,i,j,is,js,a1,a2,ia1,ia2,out;
+	double r2,mul,cos1,cos2,ehb=0;
+	struct vector sh,v2,v2m;
+	struct s_back *bi,*bj;
+	struct s_side *si,*sj;
+
+	if (nosidechains || !u->hb) return 0;
+	for (ci=0;ci<npol;++ci)
+	 for (cj=ci;cj<npol;++cj)
+	  for (i=0;i<(p+ci)->nback;++i)
+	   for (j=(ci==cj ? i+1 : 0);j<(p+cj)->nback;++j)
+	   {
+		if (ci==cj && j-i <= u->g_imin) continue;		// tooclose: no well
+		bi = ((p+ci)->back)+i; bj = ((p+cj)->back)+j;
+		if (ci==cj && bi->iaa == bj->iaa) continue;
+		sh.x = sh.y = sh.z = 0.;
+		if (u->boxtype=='p') sh = ImageShift( bi->pos, bj->pos, u->lbox );
+		for (js=0;js<bj->nside;++js)
+		{
+			sj = bj->side+js;
+			ia2 = sj->ia;
+			if (!(u->hb)[ia2]) continue;
+			a2 = sj->itype;
+			for (is=0;is<bi->nside;++is)
+			{
+				si = bi->side+is;
+				ia1 = si->ia;
+				if ((u->hb)[ia1]*(u->hb)[ia2]!=2) continue;		// not a donor-acceptor pair
+				a1 = si->itype;
+				r2 = (sj->pos.x+sh.x-si->pos.x)*(sj->pos.x+sh.x-si->pos.x) + (sj->pos.y+sh.y-si->pos.y)*(sj->pos.y+sh.y-si->pos.y)
+					+ (sj->pos.z+sh.z-si->pos.z)*(sj->pos.z+sh.z-si->pos.z);
+				if (r2 >= (u->r_2)[a1][a2]) continue;
+				if (u->splice==1 && (u->r_2)[a1][a2] * u->kr2_splice < r2) continue;	// only in the first half of splice
+				v2 = *(*(((p+cj)->vback)+ia2));
+				v2.x += sh.x; v2.y += sh.y; v2.z += sh.z;
+				v2m = *(*(((p+cj)->vback)+(u->hb_iam)[ia2]));
+				v2m.x += sh.x; v2m.y += sh.y; v2m.z += sh.z;
+				cos1 = CosAngle( (*(*(((p+ci)->vback)+(u->hb_iam)[ia1]))), (*(*(((p+ci)->vback)+ia1))), v2, p->tables, &out );
+				if (out==0) continue;
+				cos2 = CosAngle( (*(*(((p+ci)->vback)+ia1))), v2, v2m, p->tables, &out );
+				if (out==0) continue;
+				mul = FastSqrt( DAbs(cos1*cos2),p->tables);
+				ehb += (u->e)[a1][a2] * mul;
+			}
+		}
+	   }
+	return ehb;
+}
+
+/********************************************************************
  Interaction energy of residues i (chain ci) and j (chain cj); if
  update, the pair is recorded once in their contact lists (also when
  a hard core is found, as the move is then rejected and restored)
@@ -1682,7 +1739,7 @@ double EnergyHFields(struct s_polymer *p, struct s_potential *u, struct s_mc_par
 /********************************************************************
  Print energy terms
  ********************************************************************/
-void PrintEnergies(FILE *fp, int nc, unsigned long long step, struct s_polymer *p)
+void PrintEnergies(FILE *fp, int nc, unsigned long long step, struct s_polymer *p, const double *ehb)
 {
 	int i,j;
 	double epair=0,eang=0,edih=0,ehfs=0;
@@ -1696,7 +1753,9 @@ void PrintEnergies(FILE *fp, int nc, unsigned long long step, struct s_polymer *
 			ehfs += (((p+i)->back)+j)->e_hfs;
 		}
 
-	fprintf(fp,"%llu\t%9lf\t%9lf\t%9lf\t%9lf\t%9lf\n",step,epair+eang+edih+ehfs,epair,eang,edih,ehfs);
+	fprintf(fp,"%llu\t%9lf\t%9lf\t%9lf\t%9lf\t%9lf",step,epair+eang+edih+ehfs,epair,eang,edih,ehfs);
+	if (ehb) fprintf(fp,"\t%9lf",*ehb);		// keyword ehbond: hydrogen bonds (already in the pair energy)
+	fprintf(fp,"\n");
 }
 
 

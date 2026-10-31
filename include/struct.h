@@ -366,6 +366,7 @@ struct s_mc_parms
 	double a_cloose;	// angles
 	double d_cloose;	// and dihedral, relative to the initial position (-1 to disable)
 	int hb;				// activate hydrogen bonds
+	int ehbond;			// energy file: also the energy of the hydrogen bonds (part of the pair energy)
 	double r_contact;	// threshold for contact distance in residue-residue interaction (H Field)
 	#ifdef OPTIMIZEPOT
 	 struct s_optimizepot_input *op_input;

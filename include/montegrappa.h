@@ -357,7 +357,8 @@ double EnergyPair(struct s_polymer *p, struct s_potential *u, int i, int j, int 
 double EnergyPairCells(struct s_polymer *p, struct s_potential *u, int gi, int gj, int i, int j, int ci, int cj, int update, int nosidechains, int disentangle, int tooclose);
 double EnergyAngles(struct s_polymer *p, struct s_potential *u, int iw, int ic, int update);
 double EnergyDihedrals(struct s_polymer *p, struct s_potential *u, int iw, int ic, int update);
-void PrintEnergies(FILE *fp, int nc, unsigned long long step, struct s_polymer *p);
+void PrintEnergies(FILE *fp, int nc, unsigned long long step, struct s_polymer *p, const double *ehb);
+double HBondEnergy(struct s_polymer *p, struct s_potential *u, int npol, int nosidechains);
 void PrintEnergies_Parallel(FILE *fp, int nc, unsigned long long step, struct s_polymer *p,int my_rank);
 void CopyPotential(struct s_potential *from, struct s_potential *to, int nat, int ntypes);
 int CheckOverlaps(struct s_polymer *p, struct s_potential *u, struct s_mc_parms *parms, int npol, int nosidechains, int pr,FILE *fproc);

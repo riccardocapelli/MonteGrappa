@@ -515,7 +515,11 @@ int main(int argc, char *argv[])
 			fe = fopen(fname,ckp.restart ? "a" : "w");
 			if (!fe) 
 				Error("Cannot open energy file for writing");
-			if (!ckp.restart) PrintEnergies(fe,parms->npol,0,polymer);
+			if (!ckp.restart)
+			{
+				double ehb = parms->ehbond ? HBondEnergy(polymer,u,parms->npol,parms->nosidechains) : 0.;
+				PrintEnergies(fe,parms->npol,0,polymer,parms->ehbond ? &ehb : NULL);
+			}
 		}
 
 		// open the file of the observables of aggregation

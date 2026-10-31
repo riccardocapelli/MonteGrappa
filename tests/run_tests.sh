@@ -196,6 +196,24 @@ group_regression() {
 	then pass "mginfo at the end"; else fail "mginfo at the end" "$(head -5 $WORK/reg_optim/mginfo 2>&1 | tr '\n' ' ')"; fi
 	mg mginfo_off ca.pol ca.pot "nchains 1\nTemp 1.0\npivot 1\nnstep 1000\ntmginfo 0\n"
 	if [ $? -eq 0 ] && [ ! -e $WORK/mginfo_off/mginfo ]; then pass "tmginfo 0"; else fail "tmginfo 0" "mginfo written or run failed"; fi
+	# ehbond: a 7th column with the energy of the hydrogen bonds, the trajectory unchanged;
+	# with only the donor-acceptor pair attractive it equals the pair energy
+	local hbpar="nchains 1\nTemp 1.0\nhb\nseed 11\npivot 1\nsidechain 1\nflip 1\nnstep 50000\nnprinte 1000\nnprintlog 1000000\n"
+	mg ehb_off polyala.pol polyala_hb.pot "$hbpar"
+	mg ehb_on polyala.pol polyala_hb.pot "${hbpar}ehbond\n"
+	if [ $? -eq 0 ] && cut -f1-6 $WORK/ehb_on/energy.ene | cmp -s - $WORK/ehb_off/energy.ene \
+		&& awk '$7<0 {n++} END {exit !(n>0 && n==NR)}' $WORK/ehb_on/energy.ene
+	then pass "ehbond column, same trajectory"; else fail "ehbond column, same trajectory" "see $WORK/ehb_on"; fi
+	mkdir -p $WORK/ehb_only
+	awk '/^\[ pairs \]/ {s=1; print; next} /^\[/ {s=0} s && NF>=5 && !(($1==3 && $2==4) || ($1==4 && $2==3)) {$3="0"} {print}' \
+		$DATA/polyala_hb.pot > $WORK/ehb_only/hbonly.pot
+	cp $DATA/polyala.pol $WORK/ehb_only/
+	par $WORK/ehb_only/run.par "${hbpar}ehbond\n"
+	( cd $WORK/ehb_only && "$MG" polyala.pol hbonly.pot run.par > stdout.log 2> stderr.log )
+	if [ $? -eq 0 ] && awk '{d=$3-$7; if (d<0) d=-d; if (d>1e-6) bad=1; if ($7<0) n++} END {exit (bad || n==0)}' $WORK/ehb_only/energy.ene
+	then pass "ehbond equals the pair energy of the donor-acceptor pairs"; else fail "ehbond equals the pair energy of the donor-acceptor pairs" "see $WORK/ehb_only"; fi
+	mg ehb_nohb polyala.pol polyala_hb.pot "nchains 1\nTemp 1.0\npivot 1\nnstep 10\nehbond\n"
+	if [ $? -ne 0 ] && grep -q "ehbond needs hb" $WORK/ehb_nohb/stderr.log; then pass "ehbond without hb"; else fail "ehbond without hb" "no error"; fi
 }
 
 ######################################################################

@@ -554,6 +554,7 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 	x->op_r0 = 1.;
 	#endif
 	x->hb=0;
+	x->ehbond=0;
 	#ifdef ACTIVE_MPI
 	x->nstep_exchange = 10000;
 	#endif
@@ -635,6 +636,7 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 		ReadParN(aux,"always_restart",&(x->always_restart));
 		ReadParN(aux,"record_native",&(x->record_native));
 		ReadParN(aux,"hb",&(x->hb));
+		ReadParN(aux,"ehbond",&(x->ehbond));
 		ReadParN(aux,"do_anneal",&(x->anneal));
 		ReadParD(aux,"anneal_often",&(x->anneal_often));
 		ReadParD(aux,"anneal_step",&(x->anneal_step));
@@ -881,6 +883,7 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 	if (x->movetype[14] != -1 && (x->cbmc_n < 1 || x->cbmc_k < 1)) Error("cbmc needs nmax_cbmc and ntrial_cbmc of at least 1");
 	if (!strcmp(trjformat,"dcd")) x->trjdcd = 1;
 	else if (strcmp(trjformat,"pdb")) Error("trjformat must be pdb or dcd");
+	if (x->ehbond && !x->hb) Error("ehbond needs hb (hydrogen bonds)");
 	#ifdef ACTIVE_MPI
 	if (x->ncheckpoint<=0) x->ncheckpoint = 100000;		// replicas must write their checkpoints at the same step
 	if (x->ntemp>1 && x->nstep_exchange<2) Error("step_exchange must be at least 2 (even and odd pairs exchange in turn)");

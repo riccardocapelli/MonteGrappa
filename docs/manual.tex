@@ -180,7 +180,7 @@ after writing a checkpoint.
 \begin{longtable}{>{\raggedright}p{0.32\textwidth}p{0.6\textwidth}}
 \toprule file & content \\ \midrule
 \kw{traj.pdb} (keyword \kw{traj}) & trajectory in PDB format every \kw{nprinttrj} steps, with the initial and final conformations; with \kw{trjformat dcd} a binary \kw{traj.dcd} and its topology \kw{traj_top.pdb} \\
-\kw{energy.ene} (\kw{efile}) & every \kw{nprinte} steps: step, total energy, pair energy, angle energy, dihedral energy, H-field energy \\
+\kw{energy.ene} (\kw{efile}) & every \kw{nprinte} steps: step, total energy, pair energy, angle energy, dihedral energy, H-field energy; with \kw{ehbond} also the energy of the hydrogen bonds, which is part of the pair energy \\
 \kw{last.pol} (\kw{lastp}) & last conformation, as a polymer file \\
 \kw{montegrappa.log} (\kw{logfile}) & log of the input and of the run \\
 \kw{obs.dat} & aggregation observables every \kw{nprintobs} steps \\
@@ -322,6 +322,7 @@ contacts. A potential without this chapter switches H fields off.
 \key{nohfields}{flag}{off}{no H fields}
 \key{r_contact}{r}{5}{contact distance (\AA) for the H fields}
 \key{hb}{flag}{off}{hydrogen bonds (chapter \kw{[ hydrogen_bonds ]} of the potential)}
+\key{ehbond}{flag}{off}{with \kw{hb}: a seventh column of the energy file, the energy of the hydrogen bonds (the donor-acceptor pairs with their angular factor, already in the pair energy), recomputed from scratch at each line; it separates the hydrogen bonds when reweighting their strength}
 \key{disentangle}{flag}{off}{overlapping atoms are allowed with an energy of $10^4$ per pair (kept as a pair energy), so that a structure with overlaps can relax; for preparing structures, not for production}
 \key{shell}{flag}{off}{use a neighbour list of radius \kw{r2shell}}
 \key{r2shell}{r}{6}{radius (\AA) of the neighbour list (increased if shorter than the interactions)}

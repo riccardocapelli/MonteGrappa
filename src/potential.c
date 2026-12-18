@@ -1667,8 +1667,8 @@ double EnergyHFields(struct s_polymer *p, struct s_potential *u, struct s_mc_par
 
 	double e=0.;
 	
-	// Loop over all the sidechain atoms
-	e += (double)(((p+ic)->back)+iw)->ncontacts * u->h_values[((((p+ic)->back)+iw)->side)->itype];
+	// the field is that of the type of the first sidechain atom: none without a sidechain
+	if ((((p+ic)->back)+iw)->nside > 0) e +=(double)(((p+ic)->back)+iw)->ncontacts * u->h_values[((((p+ic)->back)+iw)->side)->itype];
 	
 	// Store the energy value on the backbone atom
 	if (update)

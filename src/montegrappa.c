@@ -103,7 +103,26 @@ int main(int argc, char *argv[])
 	}
 	else
 		strcpy(ckp.polname,polname);
-	
+
+	#ifdef ACTIVE_MPI
+	// the checkpoints of the ranks must be of the same step: a job killed while they were being
+	// written leaves some of the previous one, and the replicas would exchange at different steps
+	if (restart)
+	{
+		unsigned long long pos[2] = {(unsigned long long) ckp.irun, ckp.istep}, lo[2], hi[2];
+
+		MPI_Allreduce(pos,lo,2,MPI_UNSIGNED_LONG_LONG,MPI_MIN,MPI_COMM_WORLD);
+		MPI_Allreduce(pos,hi,2,MPI_UNSIGNED_LONG_LONG,MPI_MAX,MPI_COMM_WORLD);
+		if (lo[0]!=hi[0] || lo[1]!=hi[1])
+		{
+			fprintf(stderr,"Rank %d: %s is of run %d, step %llu, but the ranks span runs %llu-%llu and steps %llu-%llu\n",
+				my_rank,ckpname,ckp.irun,ckp.istep,lo[0],hi[0],lo[1],hi[1]);
+			MPI_Barrier(MPI_COMM_WORLD);			// every rank prints its own before the abort
+			Error("The checkpoints of the ranks are not of the same step: cannot restart from them");
+		}
+	}
+	#endif
+
 	
 	// if kill -SIGUSR1 given, soft exit (on every rank: they must stop together)
 	signal(SIGUSR1,SoftExit);

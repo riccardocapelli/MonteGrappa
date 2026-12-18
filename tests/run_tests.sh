@@ -194,6 +194,12 @@ group_regression() {
 	# progress file: written by default, its last state is the end of the last run; tmginfo 0 switches it off
 	if grep -q "^run  *2 of 2" $WORK/reg_optim/mginfo 2>/dev/null && grep -q "^phase  *finished" $WORK/reg_optim/mginfo
 	then pass "mginfo at the end"; else fail "mginfo at the end" "$(head -5 $WORK/reg_optim/mginfo 2>&1 | tr '\n' ' ')"; fi
+	# H fields belong to the type of the first sidechain atom: a model without sidechain atoms has none
+	mg hf_noside ca.pol ca.pot "nchains 1\nTemp 1.0\nseed 1\nnstep 200\nflip 1\npivot 2\nnprinte 100\n"
+	printf '\n[ hfields ]\n0 0.05\n1 0.1\n' >> $WORK/hf_noside/ca.pot
+	( cd $WORK/hf_noside && "$MG" ca.pol ca.pot run.par > stdout.log 2> stderr.log )
+	if [ $? -eq 0 ] && sanitizer_ok $WORK/hf_noside && awk '$6!=0 { bad=1 } END { exit (NR==0 || bad) }' $WORK/hf_noside/energy.ene
+	then pass "no H fields without sidechain atoms"; else fail "no H fields without sidechain atoms" "$(tail -1 $WORK/hf_noside/energy.ene)"; fi
 	mg mginfo_off ca.pol ca.pot "nchains 1\nTemp 1.0\npivot 1\nnstep 1000\ntmginfo 0\n"
 	if [ $? -eq 0 ] && [ ! -e $WORK/mginfo_off/mginfo ]; then pass "tmginfo 0"; else fail "tmginfo 0" "mginfo written or run failed"; fi
 }
@@ -602,6 +608,13 @@ group_mpi_multi() {
 	for r in 0 1 2 3; do cmp -s $d/energy_proc$r.ene $d.b/energy_proc$r.ene && cmp -s $d/last_proc$r.pol $d.b/last_proc$r.pol || ok=0; done
 	for r in 0 1 2; do cmp -s $d/exchange_proc$r.dat $d.b/exchange_proc$r.dat || ok=0; done
 	if [ $ok = 1 ]; then pass "pt restart (4 ranks)"; else fail "pt restart (4 ranks)" "files differ (see $d.b)"; fi
+
+	# checkpoints of different steps (a job killed while the ranks were writing them) are refused
+	rm -rf $d.c; cp -r $d $d.c
+	sed 's/^istep 3000$/istep 2000/' $d/checkpoint_proc3.dat > $d.c/checkpoint_proc3.dat
+	( cd $d.c && mpirun4 $MPI checkpoint fragment.pot run.par > stdout.log 2> stderr.log )
+	if [ $? -ne 0 ] && grep -q "not of the same step" $d.c/stderr.log; then pass "pt restart refuses checkpoints of different steps"
+	else fail "pt restart refuses checkpoints of different steps" "not refused (see $d.c)"; fi
 
 	# exact restart in the second of two runs of an optimization with op_allreplicas: the frames of every
 	# rank and the potential optimized in the first run come from the checkpoints

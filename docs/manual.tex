@@ -300,7 +300,7 @@ propensities of each amino acid.
 
 \paragraph{\texttt{[ hfields ]}} \texttt{itype h}: H-field energy $h$ of a residue
 whose first sidechain atom has type \kw{itype}, multiplied by its number of
-contacts. A potential without this chapter switches H fields off.
+contacts; a residue without sidechain atoms has none. A potential without this chapter switches H fields off.
 
 \paragraph{\texttt{[ comments ]}} Free text, printed on standard error.
 
@@ -366,7 +366,7 @@ every $n$ steps. Moves not listed are not used; at least one is required.
 \key{bgs_a, bgs_b}{a b}{2, 1}{parameters of the Gaussian of \kw{movebias}}
 \key{dx_com}{\AA}{1}{amplitude of \kw{movecom}}
 \key{dx_clm}{\AA}{1}{amplitude of \kw{comcluster}}
-\key{dtheta}{deg}{1}{amplitude of \kw{moverot} and \kw{rotcluster}}
+\key{dtheta}{rad}{1}{amplitude of \kw{moverot} and \kw{rotcluster}}
 \key{avb_rin}{\AA}{required}{radius of the bonded region of \kw{avbmc} (box side $>2\cdot$\kw{avb_rin})}
 \key{avb_pin}{p}{0.5}{probability of a move into the bonded region}
 \key{nmax_cbmc}{n}{6}{largest number of atoms regrown by \kw{cbmc}}

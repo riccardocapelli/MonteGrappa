@@ -16,6 +16,7 @@ faster engine.
 - grappino counted as native the contacts at exactly imin along the chain, which montegrappa excludes (they never interacted).
 - With OpenMP, recording a frame for the optimization of the potential from several chains lost contacts (the threads added to the same arrays); it is now done by one thread, with the same result as the serial version.
 - Pivot moves in a periodic box could skip pairs whose minimum image changed with the rotation (chains longer than about half the box).
+- H fields: a residue without sidechain atoms (the N of a full-atom backbone, a glycine without CB, every residue of a CA model) took the field of atom type 0 for each of its contacts; it now has none, as the field is that of the type of the first sidechain atom. Runs with H fields differ from before.
 
 ### Speed
 
@@ -40,6 +41,7 @@ faster engine.
   in the same directory: the run continues exactly as if it had not been interrupted. The checkpoint holds the length of the trajectory, energy, observables and exchange files, which are cut back to it, so nothing written after the checkpoint is repeated; the log is continued. Each run writes a checkpoint when it starts, so with nrun>1 a restart never goes back to the previous run. The original polymer file must still be there.
 - The checkpoint also holds the energy as the moves updated it, the matrix of the potential changed by the optimization in the previous runs and the whole state of simulated tempering; the frames recorded for the optimization are appended at each checkpoint to `checkpoint_op.dat` (`checkpoint_op_proc<rank>.dat` with MPI). The temperature, harvest and chi2.dat files are cut back as the others. A restart is exact also in a later run of an optimization, with simulated tempering and with `op_allreplicas`.
 - A restart from a checkpoint written at the last step of a run did one step more.
+- With MPI, a restart from checkpoints that are not all of the same run and step (a job killed while the ranks were writing them) stops with an error: the replicas used to exchange at different steps and then hang.
 - kill -USR1 (soft exit) writes a checkpoint at the end of the current step and stops the program.
 
 ### Periodic box
@@ -74,6 +76,7 @@ faster engine.
 - `cbmc N`: configurational-bias regrowth of the ends of the chains (Siepmann and Frenkel, Mol. Phys. 75, 59 (1992)), frequency as the other moves: the last n backbone atoms of one end (n random up to nmax_cbmc) are grown again one at a time, with their bond lengths and angles; the dihedral of each one is chosen among ntrial_cbmc random trials with the Boltzmann weight of its backbone pairs and dihedral potential, and the move is accepted with the ratio of the Rosenbluth weights of the new and old conformations, corrected for the rest of the energy. Dihedrals that cannot rotate (move 0) are kept. It rearranges the ends also in compact states, where pivot moves are rejected by overlaps.
   - `nmax_cbmc N`: largest number of backbone atoms regrown (default 6)
   - `ntrial_cbmc N`: trials for each dihedral (default 8)
+- `dtheta` (amplitude of moverot and rotcluster) is in radians, default 1: the manual said degrees
 - `trjformat F`: format of the trajectory: pdb (default) or dcd. The dcd file `<traj>.dcd` is binary, single precision, with the unit cell in a periodic box (read by VMD, MDAnalysis, mdtraj); the names of its atoms are in `<traj>_top.pdb`, the initial structure in the same order. `dcd2pdb traj_top.pdb traj.dcd [first [last [stride]]]` converts it to pdb. A restart continues the dcd file as it does the pdb one.
 - movebias without nmul_local is an error (it did nothing)
 - Moves that change the backbone rebuild all the sidechains built from what they moved: a flip near the end of a chain did not rebuild its last oxygen, whose rotamer refers to the nitrogen two atoms before, and a later move rebuilt it as a hidden, irreversible change. echeck now also checks that every sidechain matches its rotamer. Runs with sidechains differ from before.

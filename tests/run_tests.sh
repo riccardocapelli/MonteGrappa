@@ -81,6 +81,11 @@ sanitizer_ok() {
 	! grep -q -E "ERROR: AddressSanitizer|runtime error:" "$1/stderr.log"
 }
 
+# the same for a log file of a tool
+sanitizer_ok_log() {
+	! grep -q -E "ERROR: AddressSanitizer|runtime error:" "$1"
+}
+
 # tracked and recomputed energy at the end of a run must agree
 final_ok() {
 	awk '/^Final:/ { split($2,a,"="); split($3,b,"="); n++; d=a[2]-b[2]; if (d<0) d=-d;
@@ -165,6 +170,12 @@ group_errors() {
 	inerr "unknown chapter of the potential" polyala.pol polyala.pot "$P1" "sed 's/^\[ pairs \]/[ pair ]/' polyala.pot > x && mv x polyala.pot" "Unknown chapter"
 	inerr "nstep in exponential form" polyala.pol polyala.pot "nchains 1\nTemp 1\nnstep 1e6\npivot 1\n" true "needs a non-negative integer"
 	inerr "tabled dihedrals without g_dihbin" polyala.pol polyala.pot "$P1" "printf '\n[ dihedral_weight ]\n1 0.5 0.5 0\n' >> polyala.pot" "g_dihbin"
+
+	# keywords are whole words (nstep_exchange is not nstep) and unknown ones are reported; a move cannot have frequency 0
+	mg in_unknown polyala.pol polyala.pot "nchains 1\nTemp 1\nnstep 10\nnstep_exchange 100000000\npivot 1\n"
+	if [ $? -eq 0 ] && grep -q 'unknown keyword "nstep_exchange"' $WORK/in_unknown/stderr.log && grep -q "^Final" $WORK/in_unknown/stderr.log
+	then pass "unknown keyword reported"; else fail "unknown keyword reported" "no warning, or read as nstep"; fi
+	inerr "move with frequency 0" polyala.pol polyala.pot "nchains 1\nTemp 1\nnstep 10\npivot 1\nflip 0\n" true "frequency of a move"
 
 	# a long line with an open bracket is not a keyword (it overflowed the buffer), and keywords may be indented
 	mg in_ok polyala.pol polyala.pot "  nchains 1\n\tTemp 1\n nstep 10\npivot 1\n"
@@ -356,6 +367,36 @@ group_tools() {
 		if cmp -s $d/1YPC-CA.pol $DATA/ca.pol && cmp -s $d/1YPC-CA.pot $DATA/ca.pot; then pass "grappino (tutorial 1)"; else fail "grappino (tutorial 1)" "output differs from tests/data/ca.*"; fi
 	else
 		echo "  SKIP  grappino not built"
+	fi
+	if [ -x $GRAPPINO ]; then
+		# use_nativedist: every native pair must be inside its own well (with k_native_r 1 rounding left most of them out),
+		# so the energy of the native structure is the number of contacts
+		d=$WORK/grappino_nativedist; mkdir -p $d; cp $ROOT/tutorial/tutorial_1/1YPC.pdb $d/
+		printf "pdbfile 1YPC.pdb\nbackbone_atoms 1 CA\nnosidechain\natomtypes go\nimin 4\npotential go\nr_hardcore 3.0\nr_native 6\ngo-energy -1.0\nuse_nativedist\ndebug 1\npolfile m.pol\npotfile m.pot\n" > $d/g.in
+		par $d/run.par "nchains 1\nnosidechain\nTemp 1\nseed 1\nnstep 1\npivot 1\nnprinte 1\n"
+		( cd $d && $GRAPPINO g.in > g.log 2>&1 && "$MG" m.pol m.pot run.par > stdout.log 2> stderr.log )
+		local nc=$(sed -n 's/^Found \([0-9]*\) Go contacts.*/\1/p' $d/g.log | head -1)
+		if [ -n "$nc" ] && [ "$nc" -gt 0 ] && awk -v n=$nc 'NR==1 { exit ($3 != -n) }' $d/energy.ene; then pass "grappino use_nativedist"
+		else fail "grappino use_nativedist" "contacts=$nc, native energy $(head -1 $d/energy.ene 2>/dev/null | cut -f3)"; fi
+
+		# TER separates chains that have the same (or no) chain letter
+		d=$WORK/grappino_ter; mkdir -p $d
+		awk '/^ATOM/ && substr($0,23,4)+0<=20 { l=$0; print substr(l,1,21) " " substr(l,23) }' $ROOT/tutorial/tutorial_1/1YPC.pdb > $d/a.pdb
+		( cat $d/a.pdb; echo TER; awk '{ printf "%s%8.3f%s\n", substr($0,1,30), substr($0,31,8)+60, substr($0,39) }' $d/a.pdb; echo TER; echo END ) > $d/two.pdb
+		printf "pdbfile two.pdb\nbackbone_atoms 1 CA\nnosidechain\natomtypes go\nimin 4\npotential go\nr_hardcore 3.0\nr_native 6\ngo-energy -1.0\ndebug 1\npolfile m.pol\npotfile m.pot\n" > $d/g.in
+		( cd $d && $GRAPPINO g.in > g.log 2>&1 )
+		if grep -q "in 2 chains" $d/g.log && sanitizer_ok_log $d/g.log; then pass "grappino TER splits chains"; else fail "grappino TER splits chains" "$(grep -m1 'chains' $d/g.log)"; fi
+	fi
+	if [ -x $ROOT/bin/mhistogram ]; then
+		# the order of the files in the input must not matter (the temperatures were given to the wrong histograms
+		# unless the list was sorted or reversed)
+		d=$WORK/mhisto; mkdir -p $d/a $d/b; cp $ROOT/tutorial/tutorial_3/results/energy_cut[0-7].ene $d/a/; cp $d/a/*.ene $d/b/
+		printf "outfile results.dat\nntemp 8\nfiles\nenergy_cut0.ene 0.4 2\nenergy_cut1.ene 0.6 2\nenergy_cut2.ene 0.8 2\nenergy_cut3.ene 1.0 2\nenergy_cut4.ene 1.2 2\nenergy_cut5.ene 1.4 2\nenergy_cut6.ene 1.6 2\nenergy_cut7.ene 1.8 2\nnohisto\ntmin 0.4\ntbin 0.014\nntbin 100\n" > $d/a/m.in
+		printf "outfile results.dat\nntemp 8\nfiles\nenergy_cut3.ene 1.0 2\nenergy_cut0.ene 0.4 2\nenergy_cut6.ene 1.6 2\nenergy_cut1.ene 0.6 2\nenergy_cut7.ene 1.8 2\nenergy_cut4.ene 1.2 2\nenergy_cut2.ene 0.8 2\nenergy_cut5.ene 1.4 2\nnohisto\ntmin 0.4\ntbin 0.014\nntbin 100\n" > $d/b/m.in
+		( cd $d/a && $ROOT/bin/mhistogram m.in > log 2>&1 ); ( cd $d/b && $ROOT/bin/mhistogram m.in > log 2>&1 )
+		if [ -s $d/a/results.dat ] && same_numbers $d/a/results.dat $d/b/results.dat; then pass "mhistogram: order of the files"; else fail "mhistogram: order of the files" "results differ (see $d)"; fi
+	else
+		echo "  SKIP  mhistogram not built"
 	fi
 	if [ -x $GRAPPINO ]; then
 		# Go model of identical chains: the 16 chains of the TTR(105-115) protofilament share their atom types
@@ -726,6 +767,13 @@ group_stempering() {
 	if [ $? -eq 0 ] && sanitizer_ok $d && awk '!/^#/ { n[$2]++; t++ } END { k=0; for (x in n) { k++; if (n[x]/t < 0.22 || n[x]/t > 0.28) bad=1 } exit (k!=4 || bad) }' $d/temperatures.dat
 	then pass "stempering visits equal-weight temperatures equally"
 	else fail "stempering visits equal-weight temperatures equally" "$(awk '!/^#/ { n[$2]++; t++ } END { for (x in n) printf "%s:%.3f ",x,n[x]/t }' $d/temperatures.dat 2>&1)"; fi
+
+	# st_restart writes the ladder at each adjustment (it wrote past an array and tried to read the file at the start)
+	d=$WORK/st_restart
+	rm -rf $d; mkdir -p $d; cp $DATA/random_polymer.pol $DATA/random_polymer.pot $d/
+	par $d/run.par "nchains 1\nnstep 700000\nnprinttrj 200000\nnprinte 100000\nnprintlog 1000000\nflip 1\npivot 10\nseed 42\nnosidechain\nnodihpot\nnoangpot\nTemp 1.0\nst_nsadj 200000\n${st}2.0\nst_restart 0\n"
+	( cd $d && "$MGST" random_polymer.pol random_polymer.pot run.par > stdout.log 2> stderr.log )
+	if [ $? -eq 0 ] && sanitizer_ok $d && [ -s $d/RESTART_ST ] && grep -q "^Final" $d/stderr.log; then pass "st_restart writes the ladder"; else fail "st_restart writes the ladder" "see $d"; fi
 
 	# st_tstop ends the simulation closing the run (last conformation, summary) and skipping the following ones
 	d=$WORK/st_stop

@@ -45,6 +45,7 @@
 #include "montegrappa.h"
 #include <errno.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define CHECKPOINT_VERSION 4
 
@@ -231,6 +232,14 @@ void ReadCheckpointST(char *fname, struct st_stuff *st)
 void TruncateOutput(char *fname, long long off)
 {
 	if (off < 0) return;
+	{
+		struct stat sb;						// (truncate() would fill a shorter file with zeros)
+		if (!stat(fname,&sb) && (long long) sb.st_size < off)
+		{
+			fprintf(stderr,"%s has %lld bytes, but it had %lld when the checkpoint was written\n",fname,(long long) sb.st_size,off);
+			Error("An output file is shorter than at the checkpoint: cannot restart");
+		}
+	}
 	if (truncate(fname,(off_t) off))
 	{
 		if (errno==ENOENT && off==0) return;

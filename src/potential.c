@@ -612,7 +612,7 @@ double EnergyPairCells(struct s_polymer *p, struct s_potential *u, int gi, int g
  ********************************************************************/
 double EnergyMonomer(struct s_polymer *p, struct s_potential *u, int i, int ci, int npol, int update, int shell, int nosidechains,int disentangle,int hb)
 {
-	int j,cj,k,tooclose;
+	int j,cj,tooclose;
 	double e,etot=0;
 
 /*	// box energy
@@ -647,32 +647,6 @@ double EnergyMonomer(struct s_polymer *p, struct s_potential *u, int i, int ci, 
 		}
 	}
 
-	// use shell
-	else
-	{
-		for (k=0;k<(((p+ci)->back)+i)->nshell;++k)
-		{
-			j = ((((p+ci)->back)+i)->shell)[k];									// what is the monomer in the shell
-			cj = ((((p+ci)->back)+i)->shell_p)[k];	
-	//		if(i==26 && ci == 0 && j == 37 && cj == 0) 							// ... what polymers it belongs to
-	//		fprintf(stderr,"interaction atom %d of %d // %d of %d \n",i,ci,j,cj);	
-			//SSSS
-			if( ci!=cj || i!=j)
-			{
-         			//if(i==26 && ci == 0 && j == 37 && cj == 0)     fprintf(stderr,"interaction atom %d of %d // %d of %d \n",i,ci,j,cj);
-
-				tooclose=0;
-				if (ci == cj && Abs(i-j) <= u->g_imin) tooclose = 1;
-				e = EnergyPair(p,u,i,j,ci,cj,update,nosidechains,disentangle,tooclose,hb);
-				//if(i==136 && ci == 0 && j == 151 && cj == 0)  
-				//fprintf(stderr,"SISHELL interaction atom %d of %d // %d of %d E=%lf\tirot1=%d\tirot2=\%d\n",i,ci,j,cj,e,(((p+ci)->back)+i)->irot,(((p+cj)->back)+j)->irot);
- 
-
-				if (e>=LARGE && !disentangle) return LARGE;
-				etot += e;
-			}
-		}
-	}
 
 	return etot;
 }
@@ -727,7 +701,7 @@ double EnergyMonomerRange(struct s_polymer *p, struct s_potential *u, int from, 
  ********************************************************************/
 double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int from, int to, int ip, int npol, int shell, int update, int nosidechains, int disentangle, int hb, const char *rig)
 {
-	int i,j,cj,k,tooclose;
+	int i,j,cj,tooclose;
 	double etot=0,e;
 
 	if (from<0) from=0;
@@ -871,28 +845,6 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 		}
 	}
 
-	// if shell
-	else
-	{
-		//slow #pragma omp parallel for private(k,i,j,cj,tooclose,e) reduction(+:etot)		
-		for (i=from;i<=to;++i)
-		{
-			for (k=0;k<(((p+ip)->back)+i)->nshell;++k)
-			{
-				j = ((((p+ip)->back)+i)->shell)[k];							// what is the monomer in the shell
-				cj = ((((p+ip)->back)+i)->shell_p)[k];						// ... what polymers it belongs to
-				if ( ip!=cj || j<from || j>to || i<j )					// if j in [from,to] of the same chain, require i<j to count only once
-				{
-					
-					tooclose = 0;
-					if (ip == cj && Abs(i-j) <= u->g_imin) tooclose = 1;
-					e = EnergyPair(p,u,i,j,ip,cj,update,nosidechains,disentangle,tooclose,hb);
-					if (e>=LARGE && !disentangle) e= LARGE;
-					etot += e;
-				}
-			}
-		}
-	}
 	return etot;
 }
 
@@ -976,38 +928,6 @@ static inline void RemoveContactEntry(struct s_polymer *p, struct s_back *b, int
 	}
 	b->ncontacts --;
 	Touch(b,c,i);
-}
-
-/********************************************************************
- Tell i and j that they are in the same shell
- ********************************************************************/
-void AddShell(struct s_polymer *p, int i, int j, int ci, int cj)
-{
-	int k,ok;
-
-	// check if j is already among the shell of i
-	ok=1;
-	for (k=0;k<(((p+ci)->back)+i)->nshell;++k)
-		if ( ((((p+ci)->back)+i)->shell)[k] == j && ((((p+ci)->back)+i)->shell_p)[k] == cj) ok=0;
-	if (ok==1) // if not, add it
-	{
-		if ( (((p+ci)->back)+i)->nshell >= NSHELLMAX) Error("NSHELLMAX too small");
-		((((p+ci)->back)+i)->shell)[ (((p+ci)->back)+i)->nshell ] = j;
-		((((p+ci)->back)+i)->shell_p)[ (((p+ci)->back)+i)->nshell ] = cj;
-		(((p+ci)->back)+i)->nshell ++;
-	}
-
-	// check if i is already among the shell of j
-	ok=1;
-	for (k=0;k<(((p+cj)->back)+j)->nshell;++k)
-		if ( ((((p+cj)->back)+j)->shell)[k] == i && ((((p+cj)->back)+j)->shell_p)[k] == ci) ok=0;
-	if (ok==1) // if not, add it
-	{
-		if ( (((p+cj)->back)+j)->nshell >= NSHELLMAX) Error("NSHELLMAX too small");
-		((((p+cj)->back)+j)->shell)[ (((p+cj)->back)+j)->nshell ] = i;
-		((((p+cj)->back)+j)->shell_p)[ (((p+cj)->back)+j)->nshell ] = ci;
-		(((p+cj)->back)+j)->nshell ++;
-	}
 }
 
 /********************************************************************
@@ -1328,222 +1248,6 @@ void CountContacts(FILE *fp,struct s_polymer *polymer,struct s_mc_parms *parms,u
 		for(ipol=0;ipol<parms->npol;++ipol)
 			fprintf(fp," %d ",matcont[ipol]);
 		fprintf(fp,")\n");
-	}
-}
-
-
-
-void SetTrueShellFlags(struct s_polymer *p,struct s_mc_parms *parms){
- int ip,i;
- #ifdef _OPENMP
- #pragma omp parallel for
- #endif
- for(ip=0;ip<parms->npol;++ip)
-   for(i=0;i<(p+ip)->nback;++i)
-      (((p+ip)->back)+i)->shellflag=true;
-
-}
-
-void SetFalseShellFlags(struct s_polymer *p,struct s_mc_parms *parms){
- int ip,i;
- #ifdef _OPENMP
- #pragma omp parallel for
- #endif
- for(ip=0;ip<parms->npol;++ip)
-   for(i=0;i<(p+ip)->nback;++i)
-      (((p+ip)->back)+i)->shellflag=false;
-
-}
-
-
-void UpdateShellFlags(struct s_polymer *p,int ip,int ifrom,int ito){
-
-  int i;
-  #ifdef _OPENMP
-  #pragma omp parallel for
-  #endif
-  for(i=ifrom;i<ito;i++)
-	(((p+ip)->back)+i)->shellflag=true;
-
-
-}
-
-
-/********************************************************************
- Update shells of neighbours
- ********************************************************************/
-void UpdateShell(struct s_polymer *p, struct s_mc_parms *parms)
-{
- 
-	int i,j,is,js,ci,cj;
-	double r2;
-        bool tmpflag;
-	//for (ci=0;ci<parms->npol;++ci)
-         // for (i=0;i<(p+ci)->nback;++i)
-          //  (((p+ci)->back)+i)->nshell = 0;
-
-
-	// update contacts shells
-	for (ci=0;ci<parms->npol;++ci)
-	{
-		for (i=0;i<(p+ci)->nback;++i)
-		{
-			if( (((p+ci)->back)+i)->shellflag==true)
-			{ // update shell of i and its neighbours
-				(((p+ci)->back)+i)->nshell=0;
-				for(cj=0;cj<parms->npol;++cj)
-				{
-					for(j=0;j<(p+cj)->nback;++j)
-					{
-						tmpflag=false;
-						if( (((p+cj)->back)+j)->shellflag==false ) // if j is not a moved residue
-						{ // interaction backbone i - backbone j
-							r2=Dist2( (((p+ci)->back)+i)->pos, (((p+cj)->back)+j)->pos );
-							if( r2<parms->r2shell) 
-							{
-							  AddShell(p,i,j,ci,cj);
-						          tmpflag=true;
-							}
-							else
-							{
-								// interaction backbone i - sidechain j
-		                                                for (js=0;js< (((p+cj)->back)+j)->nside;++js)
-								{ // interaction backbone i - sidechain j
-									if(tmpflag==true) break;
-		                                                        r2 = Dist2( (((p+ci)->back)+i)->pos, (((((p+cj)->back)+j)->side)+js)->pos );
-									if ( r2 < parms->r2shell )
-									{
-										AddShell(p,i,j,ci,cj);
-										tmpflag=true;
-										break; // if shell is added, then check the next backbone i+1 of polymer ci
-									}
-								}
-								if(tmpflag==false) 
-								  //interaction backbone j - sidechain i
-								  for (is=0;is< (((p+ci)->back)+i)->nside;++is) 
-                                                       		  {			
-									
-                		              	                         	r2 = Dist2( (((((p+ci)->back)+i)->side)+is)->pos, ((((p+cj)->back)+j)->pos ));
-		                                                        	if ( r2 < parms->r2shell )
-										{
-											AddShell(p,i,j,ci,cj);                       // add to shell
-											tmpflag=true;
-											break;
-										}
-                                                       		} // end of for loop backbone j - sidechain i
-							} // end of else
-														
-							if(tmpflag==false)	
-							  // interaction sidechain i - sidechain j
-							  for (is=0;is< (((p+ci)->back)+i)->nside;++is)
-	                                                  {
-								if(tmpflag==true) break;
-								for(js=0;js< (((p+cj)->back)+j)->nside;++js)
-								{
-                                                        	  r2 = Dist2( (((((p+cj)->back)+j)->side)+js)->pos, (((((p+ci)->back)+i)->side)+is)->pos );
-                                                                  if ( r2 < parms->r2shell )
-								  {
-									AddShell(p,i,j,ci,cj);                       // add to shell
-									tmpflag=true;
-									break;
-                                                		  } 
-								} 
-							  } // end of loop on sidechain atoms of i
-						} // end of if j is not moved
-		
-				
-					
-
-					} // end of loop on backbone atoms of polymer cj
-	
-				} // end of loop on polymers cj
-			
-				// now set the flag of backbone i in polymer ci to zero
-                               (((p+ci)->back)+i)->shellflag=false;
-                   	      
-			} //end of if backbone i of ci is moved
-		        	
-                        
-
-
-		} // end of loop on backbone atoms i of ci
-
-	} // end of loop on polymers ci
-	
-
-
-	
-/* old code starts here
-	 for (ci=0;ci<parms->npol;++ci)
-                for (i=0;i<(p+ci)->nback;++i)
-			(((p+ci)->back)+i)->nshell = 0;
-
-
-	//  double loop
-	#ifdef _OPENMP
-	#pragma omp parallel for private(cj,i,j,r2,js,is)
-	#endif
-	for (ci=0;ci<parms->npol;++ci)
-	{
-		for (cj=ci;cj<parms->npol;++cj)
-		{
-			for (i=0;i<(p+ci)->nback;++i)
-			{
-				for (j=0;j<(p+cj)->nback;++j)
-				{
-					if (ci!=cj || i<j)
-					{
-						// interaction backbone-backbone (i-j)
-						r2 = Dist2( (((p+ci)->back)+i)->pos, (((p+cj)->back)+j)->pos );
-						if ( r2 < parms->r2shell ) AddShell(p,i,j,ci,cj);					// add to shell
-
-						for (js=0;js< (((p+cj)->back)+j)->nside;++js)
-						{
-							// interaction backbone-sidechain (i-js)
-							r2 = Dist2( (((p+ci)->back)+i)->pos, (((((p+cj)->back)+j)->side)+js)->pos );
-							if ( r2 < parms->r2shell ) AddShell(p,i,j,ci,cj);			// add to shell
-
-							for (is=0;is< (((p+ci)->back)+i)->nside;++is)
-							{
-								// interaction sidechain-sidechain (is-js)
-								r2 = Dist2( (((((p+ci)->back)+i)->side)+is)->pos, (((((p+cj)->back)+j)->side)+js)->pos );
-//								if(i==4&&j==148) fprintf(stderr,"updateshell: i=4,j=148;\tdist2=%lf\n",r2); 
-								if ( r2 < parms->r2shell ) AddShell(p,i,j,ci,cj);			// add to shell
-							}
-
-						}
-
-						// interaction backbone-sidechain (is-j)
-						for (is=0;is< (((p+ci)->back)+i)->nside;++is)
-						{
-								r2 = Dist2( (((p+cj)->back)+j)->pos, (((((p+ci)->back)+i)->side)+is)->pos );
-								if ( r2 < parms->r2shell ) AddShell(p,i,j,ci,cj);			// add to shell
-						}
-					}
-				}
-			}
-		}
-	}
-*/ // old code ends here
-}
-
-
-
-void CopyShell(struct s_polymer *from,struct s_polymer *to,struct s_mc_parms *parms)
-{
-
-	int i,ci,cs;
-	for (ci=0;ci<parms->npol;++ci)
-	{
-		for (i=0;i<(from+ci)->nback;++i)
-		{
-                        (((to+ci)->back)+i)->nshell = (((from+ci)->back)+i)->nshell ;
-			for(cs=0;cs<(((from+ci)->back)+i)->nshell;++cs)
-			{
-				(((to+ci)->back)+i)->shell[cs]=(((from+ci)->back)+i)->shell[cs];		
-			        (((to+ci)->back)+i)->shell_p[cs]=(((from+ci)->back)+i)->shell_p[cs];	
-			}
-		}
 	}
 }
 

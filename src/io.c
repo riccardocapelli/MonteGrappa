@@ -36,6 +36,8 @@
  */
 #include "montegrappa.h"
 #include <errno.h>
+
+static int par_known;			// the current line of the parameter file has a known keyword (see KeyMatch)
 	
 /*****************************************************************************
  Standard error function which stops the execution
@@ -563,7 +565,6 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 	x->a_cloose = -1;
 	x->d_cloose = -1;
 	x->chi2start =0;
-	x->ishell =0;
 	x->bgs_a=2;
 	x->bgs_b=1;
 	x->r_contact=5.;
@@ -600,6 +601,7 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 			size_t nb = strspn(aux," \t");
 			if (nb) memmove(aux,aux+nb,strlen(aux+nb)+1);
 		}
+		par_known = 0;
 		ReadParD(aux,"nconf",&(x->nconf));
 
 		ReadParD(aux,"nchains",&(x->npol));
@@ -890,6 +892,21 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 
 	
 		#endif
+		// a keyword that nothing reads (a typing error?) must not pass unnoticed; the keywords of parallel and
+		// simulated tempering are read only by the executables compiled for them
+		if (!par_known && aux[0] && aux[0]!='\n' && aux[0]!='\r' && aux[0]!='#' && !(aux[0]>='0' && aux[0]<='9') && aux[0]!='-' && aux[0]!='+' && aux[0]!='.'
+			&& strncmp(aux,"st_",3))
+		{
+			static const char *other[] = {"ntemp","temperatures","step_exchange","replicas","models","stempering",NULL};
+			char word[100];
+			int q,found=0;
+
+			if (sscanf(aux,"%99s",word)==1)
+			{
+				for (q=0;other[q];++q) if (!strcmp(word,other[q])) found = 1;
+				if (!found) fprintf(stderr,"WARNING: unknown keyword \"%s\" in the parameter file (ignored)\n",word);
+			}
+		}
 	}
 	fclose(fp);
 //	#ifndef ACTIVE_MPI
@@ -918,6 +935,8 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 	chk=-1;
 	for (i=0;i<NMOVES;++i) if ( x->movetype[i] != -1 ) chk=1;
 	if (chk==-1) Error("No move type defined");
+	for (i=0;i<NMOVES;++i)
+		if (x->movetype[i]==0 || x->movetype[i]<-1) Error("The frequency of a move must be at least 1 (every step); leave the keyword out to switch the move off");
 	if (x->movetype[7] != -1 && x->nmul_local < 3) Error("movebias needs nmul_local (at least 3)");
 	if (x->movetype[13] != -1 && (x->avb_rin <= 0 || x->avb_pin <= 0 || x->avb_pin >= 1))
 		Error("avbmc needs avb_rin > 0 and 0 < avb_pin < 1");
@@ -1497,6 +1516,16 @@ void ResetStStuff(struct s_mc_parms *x,char *fname){
 /********************************************************************
  Parse input file to obtain parameters (D=decimal, F=double, S=string, N=standalone)
  ********************************************************************/
+// keyword at the beginning of a line of the parameter file: the whole word ("nstep" is not in "nstep_exchange")
+static int KeyMatch(const char *s, const char *key)
+{
+	size_t l = strlen(key);
+
+	if (strncmp(s,key,l) || (s[l] && s[l]!=' ' && s[l]!='\t' && s[l]!='\n' && s[l]!='\r')) return 0;
+	par_known = 1;
+	return 1;
+}
+
 // integer value after the keyword: nothing but blanks may follow it ("1e6" would be read as 1)
 static long long ParInteger(char *s, const char *key, int nonneg)
 {
@@ -1516,10 +1545,7 @@ static long long ParInteger(char *s, const char *key, int nonneg)
 
 void ReadParD(char *s, const char *key, int *par)
 {
-	int l;
-
-	l = strlen(key);
-	if (!strncmp(s,key,l))
+	if (KeyMatch(s,key))
 	{
 		long long v = ParInteger(s,key,0);
 		if (v > 2147483647LL || v < -2147483647LL) { fprintf(stderr,"ERROR: %s too large in parameter file\n",key); exit(1); }
@@ -1531,10 +1557,7 @@ void ReadParD(char *s, const char *key, int *par)
 
 void ReadParLLU(char *s, const char *key, unsigned long long *par)
 {
-	int l;
-
-	l = strlen(key);
-	if (!strncmp(s,key,l))
+	if (KeyMatch(s,key))
 	{
 		*par = (unsigned long long) ParInteger(s,key,1);
 		fprintf(stderr,"- %s  \t\t%llu\n",key,*par);
@@ -1545,10 +1568,7 @@ void ReadParLLU(char *s, const char *key, unsigned long long *par)
 
 void ReadParL(char *s, const char *key, long *par)
 {
-	int l;
-
-	l = strlen(key);
-	if (!strncmp(s,key,l))
+	if (KeyMatch(s,key))
 	{
 		*par = (long) ParInteger(s,key,0);
 		fprintf(stderr,"- %s \t\t%ld\n",key,*par);
@@ -1558,10 +1578,8 @@ void ReadParL(char *s, const char *key, long *par)
 
 void ReadParF(char *s, const char *key, double *par)
 {
-	int l,r;
-
-	l = strlen(key);
-	if (!strncmp(s,key,l))
+	int r;
+	if (KeyMatch(s,key))
 	{
 		r = sscanf(s,"%*s %lf",par);
 		if (r<1) { fprintf(stderr,"ERROR: Cannot read %s in parameter file\n",key); exit(1); }
@@ -1571,11 +1589,9 @@ void ReadParF(char *s, const char *key, double *par)
 
 void ReadParSn(char *s, const char *key, char *par, size_t size)
 {
-	int l,r;
+	int r;
 	char buf[1000];
-
-	l = strlen(key);
-	if (!strncmp(s,key,l))
+	if (KeyMatch(s,key))
 	{
 		r = sscanf(s,"%*s %999s",buf);
 		if (r<1) { fprintf(stderr,"ERROR: Cannot read %s in parameter file\n",key); exit(1); }
@@ -1587,10 +1603,8 @@ void ReadParSn(char *s, const char *key, char *par, size_t size)
 
 void ReadParN(char *s, const char *key, int *par)
 {
-	int l,v;
-
-	l = strlen(key);
-	if (!strncmp(s,key,l))
+	int v;
+	if (KeyMatch(s,key))
 	{
 		// a flag is switched on by its keyword alone; "key 0" switches it off
 		if (sscanf(s,"%*s %d",&v)==1 && v==0) *par=0;
@@ -2156,13 +2170,6 @@ void PrintStructure(struct s_polymer *p, int npol, FILE *fp, int shell)
 				//if (chk==0) fprintf(stderr,"\nWARNING: asymmetry between residues %d and %d\n",j,*(((((p+i)->back)+j)->contacts)+k));
 			}
 			fprintf(fp,"\n");
-			if (shell>0)
-			{
-				fprintf(fp,"\t  Shell: ");
-				for (k=0;k<(((p+i)->back)+j)->nshell;++k) fprintf(fp,"%d(ch=%d) ",*(((((p+i)->back)+j)->shell)+k),
-									*(((((p+i)->back)+j)->shell_p)+k) );
-				fprintf(fp,"\n");
-			}
 			if ((((p+i)->back)+j)->nside>0)
 			{
 				fprintf(fp,"\t  Sidechains (rot=%d): ",(((p+i)->back)+j)->irot);
@@ -2218,15 +2225,6 @@ void PrintPotential(struct s_potential *u, char *eoutfile, int nat, int ntypes, 
 
 
 		fprintf(fout,"\n");
-	}
-
-	// print (in case) hardcores
-	if (u->hc_number)
-	{
-		fprintf(fout,"[ hardcores ]\n");
-
-		for (i=0;i<u->hc_number;++i)
-			fprintf(fout,"%d\t%lf\n",u->hc_type[i],u->hc_r0[i]);
 	}
 
 	// print pairs

@@ -79,7 +79,7 @@ struct histo_s *RebinHistogram(struct histo_s *old, struct param_s *p)
   if (p->femin==1) emintot = p->emin;
 
   // allocate new structures
-  nbintot = (int) ((emaxtot-emintot)/ebintot) + 1;
+  nbintot = (int) ((emaxtot-emintot)/ebintot + 0.5) + 1;			// (rounded as the bins below: the last one was lost)
   if (p->debug>0) fprintf(stderr," global\tmin=%lf\tmax=%lf\tbin=%lf\tnbin=%d\n",
 											  emintot,emaxtot,ebintot,nbintot);
   new = AlloHisto(p->ntemp,nbintot+1);
@@ -90,7 +90,7 @@ struct histo_s *RebinHistogram(struct histo_s *old, struct param_s *p)
    {
 	 e = (old+i)->emin + (double) (old+i)->ebin * j;
 	 jnew = (int)(( e - emintot ) / ebintot + 0.5);  									// new bin
-	 if (jnew>=0 && jnew<=nbintot)
+	 if (jnew>=0 && jnew<nbintot)
 		 ((new+i)->histo)[jnew] += ((old+i)->histo)[j];							 // fill bin
    }
 
@@ -153,6 +153,7 @@ void Threshold(struct histo_s *h, struct param_s *p)
 
    for (i=0;i<p->ntemp;i++)
    {
+	   z = 0.;
 
 	   // put to zero bins below threshold
 	   for (j=0;j<(h+i)->nbin;j++)

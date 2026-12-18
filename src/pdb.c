@@ -49,6 +49,7 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
   //int firstaa=-1;
   char aux[1000],aux2[15];
   char atom[5],aa[4],chainname,oldchainname;
+  int ter=0;
   int iatom=0,iaa,iaa0=-1;
   double px,py,pz;
   FILE *fp;
@@ -72,6 +73,7 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
       if (iatom>0) { fprintf(stderr,"Only the first model of the pdb is read\n"); break; }
       continue;
     }
+    if (!strncmp(aux,"TER",3)) { ter = 1; continue; }		// the next atom starts a new chain, also with the same letter
     if (!strncmp(aux,"ATOM",4)){
       if (strlen(aux)<54) Error("ATOM line of the pdb too short");
       ok=1;
@@ -85,8 +87,16 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
       }
       atom[k]='\0';
 
-	  // alternate locations: keep only the first one (blank or A)
-	  if (aux[16]!=' ' && aux[16]!='A') continue;
+	  // alternate locations: keep only the first one of each atom of a residue (it kept only A, losing the atoms
+	  // that have only others)
+	  if (aux[16]!=' ')
+	  {
+		  int jj,dup=0,ires=atoi((strncpy(aux2,aux+22,4),aux2[4]='\0',aux2));
+		  for (jj=iatom-1;jj>=0 && (x+jj)->iaa==ires && (x+jj)->chain==*nchain;jj--)
+			  if (!strcmp((x+jj)->atom,atom)) dup = 1;
+		  if (dup) continue;
+	  }
+	  if (aux[26]!=' ') Error("The pdb has residues with insertion codes (column 27): renumber its residues");
       // remove hydrogens if requested
 	  if (hydrogens==0 && atom[0]=='H') ok=0;
         for(i=0;i<parms->n_back_a;++i)
@@ -158,12 +168,13 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
 	  ((x+iatom)->pos).z = pz;
 			 
 	  if (iatom>0)
-	    if (chainname != oldchainname ) {
+	    if (chainname != oldchainname || ter) {
           (*nchain) ++;
 		  iaa0=-1;
 	    }
       (x+iatom)->chain = *nchain;
 	  oldchainname = chainname;
+	  ter = 0;
 
       // accept atom
       if (ok==1) iatom ++;
@@ -432,6 +443,7 @@ int CreateSidechainFromPDB(struct atom_s *a, int nchains, int na, struct s_polym
 	for(ic=0;ic<nchains;++ic)
 	{
 		ib = (polymer+ic)->nback;
+		if (ib<3) Error("A chain has fewer than 3 backbone atoms: its sidechains cannot be built");
 		for(i=0;i<(polymer+ic)->nback;++i)
 		{
 			if (parms->debug>1) fprintf(stderr,"\tside of chain=%d back=%d atom=%d\n",ic,i,(((polymer+ic)->back)+i)->ia);

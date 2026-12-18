@@ -61,7 +61,13 @@ void Go_Pairs(struct s_parms *parms, struct s_polymer *p, double **e, double **r
 				e[i][j] = parms->goe;
 				if (parms->go_noise) e[i][j] += gauss(0.,parms->go_noise_sigma);	// if you want to add noise to the go potential
 				e[j][i] = e[i][j];							// make the matrix symmetric
-				if (parms->use_nativedist) r = cm[i][j] * cm[i][j] * parms->k_native_r * parms->k_native_r;
+				if (parms->use_nativedist)
+				{
+					// (a margin above the 6 decimals of the coordinates and of the potential file: with k_native_r 1
+					//  the native distance itself was the radius, and rounding left most native pairs out of their well)
+					r = cm[i][j] * parms->k_native_r + 1E-4;
+					r = r * r;
+				}
 				else r = parms->rnat * parms->rnat;
 
 				if (r2[i][j]>r) r = r2[i][j];					// if already set, use the maximum between the two
@@ -413,10 +419,9 @@ int SetGoHomoTypes(struct s_polymer *p, int nchains, int nat)
  *****************************************************************************/
 int SetGoAATypes(struct s_polymer *p, int nchains, int nat)
 {
-	int ic,i,j,k=1,typecontrol;
-	
+	int ic,i,j,k=0,typecontrol=0;
+
 	fprintf(stderr,"Set Go types (amino acids based)\n");
-	typecontrol=(((p+0)->back)+0)->iaa;
 
 	for (ic=0;ic<nchains;++ic)
 	{
@@ -425,7 +430,8 @@ int SetGoAATypes(struct s_polymer *p, int nchains, int nat)
 		{
 			(((p+ic)->back)+i)->itype = 0;
 			// If we have a new amino acid, we change the atom type
-			if( ((((p+ic)->back)+i)->iaa != typecontrol) && (strcmp((((p+ic)->back)+i)->aa,"GLY")))
+			// (the first one that is not a glycine has type 1, as the H fields number them: it had type 2 after a first glycine)
+			if( (k==0 || (((p+ic)->back)+i)->iaa != typecontrol) && (strcmp((((p+ic)->back)+i)->aa,"GLY")))
 			{
 				++k;
 				typecontrol = (((p+ic)->back)+i)->iaa;

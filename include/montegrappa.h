@@ -52,9 +52,7 @@
         #define NROTMAX		40		// maximum number of rotamers allowed
         #define NCONTMAX	200		// maximum number of other atoms in contact with a given one (in polymer structure)
         #define NCONTMAX2	10000		// twice the number of other atoms in contact with a given one (in the moving structure, i.e. >>NCONTMAX)
-        #define NSHELLMAX	1000		// maximum number of atoms in the shell of a given one
         #define FNAMEMAX	256		// maximum length of file names
-        #define SHELL_SKIN	2.		// minimum distance (A) between shell radius and interaction range
         #define CELLS_AUTO_MIN	100		// cells=-1 considers a cell list from this number of residues (see cells.c)
         #define NMOVES		15		// number of types of allowed moves
         #define NDIHFMAX	361		// maximum number of bins in tabled dihedral potential
@@ -63,7 +61,6 @@
         #define NAAMAX		1000
 
 
-	#define DEBUG_SHELL
 
         // tables to calculate fast trigonometrics, exp, etc.
         // #define TABLED_F			// pay attention when activate it !!!!
@@ -329,7 +326,6 @@ void RotationZ(struct s_polymer *p,int ip,double dtheta);
 double TotalEnergy(struct s_polymer *p, struct s_potential *u, struct s_mc_parms *parms, int npol, int update, int sidechains, int debug, int iproc);
 double EnergyMonomer(struct s_polymer *p, struct s_potential *u, int i, int ci, int npol, int update, int shell, int sidechains, int disentangle, int hb);
 void AddContact(struct s_polymer *p, int i, int j, int ci, int cj, double e);
-void AddShell(struct s_polymer *p, int i, int j, int ci, int cj);
 extern unsigned long long contacts_stamp;
 int ContactsTouched(int **c, int **i);
 void ContactsNewMove(void);
@@ -339,12 +335,6 @@ void ResetContactsMonomerOutside(struct s_polymer *p, int i, int ci, const char 
 double GetEnergyMonomer(struct s_polymer *p, int ip, int iw);
 void PrintContacts(FILE *fp, struct s_polymer *p,int ip, unsigned long long step);
 void CountContacts(FILE *fp,struct s_polymer *polymer,struct s_mc_parms *parms,unsigned long long step);
-double EnergyMonomerShell(struct s_polymer *p, struct s_potential *u, int i,int ip, int update);
-void UpdateShell(struct s_polymer *p, struct s_mc_parms *parms);
-void CopyShell(struct s_polymer *from,struct s_polymer *to, struct s_mc_parms *parms);
-void SetTrueShellFlags(struct s_polymer *p,struct s_mc_parms *parms);
-void SetFalseShellFlags(struct s_polymer *p,struct s_mc_parms *parms);
-void UpdateShellFlags(struct s_polymer *p,int ip,int ifrom,int ito);
 double GetEnergyMonomerRange(struct s_polymer *p, int from, int to, int ip);
 double GetEnergyMonomerRangeRigid(struct s_polymer *p, int from, int to, int ip, const char *rig);
 double EnergyMonomerRange(struct s_polymer *p, struct s_potential *u, int from, int to, int ip, int npol, int shell, int update, int nosidechains, int disentangle, int hb);

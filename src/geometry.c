@@ -552,9 +552,6 @@ int PivotForward(struct s_polymer *p, int iw, double dw, int n, struct s_mc_parm
 	M[2][1] = V.y * V.z * ocw - V.x * sw;
 	M[2][2] = V.z * V.z * ocw + cw;
 	
-	#ifdef _OPENMP
-	#pragma omp parallel for private (U,W)
-	#endif
 	// move n atoms from iw+2 to iw+2+n
 	for (i=iw+2;i<iw+2+n;++i)
      // for(i=iw;i<iw+n;++i)
@@ -997,12 +994,6 @@ void CopyPolymer(struct s_polymer *from, struct s_polymer *to, int cfrom, int ct
 			*(((((to+cto)->back)+i)->contacts_p)+j) = *(((((from+cfrom)->back)+i)->contacts_p)+j);
 			(((to+cto)->back)+i)->contacts_r[j] = (((from+cfrom)->back)+i)->contacts_r[j];
 			*(((((to+cto)->back)+i)->e)+j) = *(((((from+cfrom)->back)+i)->e)+j);
-		}
-		(((to+cto)->back)+i)->nshell = (((from+cfrom)->back)+i)->nshell;
-		for (j=0;j<(((from+cfrom)->back)+i)->nshell;++j)
-		{
-				*(((((to+cto)->back)+i)->shell)+j) = *(((((from+cfrom)->back)+i)->shell)+j);
-				*(((((to+cto)->back)+i)->shell_p)+j) = *(((((from+cfrom)->back)+i)->shell_p)+j);
 		}
 	}
 

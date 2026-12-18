@@ -136,6 +136,9 @@ void MakeHistogram(struct histo_s *h, double *d, int itemp, int ndata, struct pa
 		if (i==0 || d[i]<min) min=d[i];
 	}
 
+	if (ndata<1) Error("No energy read from a file (wrong column or empty file?)");
+	if (!(max>min)) Error("All the energies of a file are equal: cannot make a histogram");
+
 	// set bin
 	if (p->ebin != 0) ebin = p->ebin;		// given as input
 	else ebin = (max-min)/100.;				// otherwise default
@@ -144,7 +147,7 @@ void MakeHistogram(struct histo_s *h, double *d, int itemp, int ndata, struct pa
 	for (i=0;i<ndata;i++)
 	{
 		ibin = (int) ( (double) (d[i]-min)/ebin + 0.5 );
-		if (ibin>NBINMAX)
+		if (ibin<0 || ibin>=NBINMAX)
 			{
 				fprintf(stderr,"Try to bin energy %lf (line %d; emin=%lf bin=%d)\n",d[i],i,min,ibin);
 				Error("NBINMAX too small");
@@ -156,7 +159,7 @@ void MakeHistogram(struct histo_s *h, double *d, int itemp, int ndata, struct pa
 	(h+itemp)->emin = min;
 	(h+itemp)->emax = max;
 	(h+itemp)->ebin = ebin;
-	(h+itemp)->nbin = (int)((max-min)/ebin) + 1;
+	(h+itemp)->nbin = (int)((max-min)/ebin + 0.5) + 1;		// (rounded as the bins above: the last one was lost)
 
 	if (p->debug>0)
 		fprintf(stderr,"Make histogram %d:\n min=%lf\tmax=%lf\tbin=%lf\t(nbin=%d)\n",itemp,min,max,ebin,(h+itemp)->nbin);

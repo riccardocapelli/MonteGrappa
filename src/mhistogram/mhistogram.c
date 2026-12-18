@@ -66,7 +66,7 @@ int main(int argc, char *argv[])
 			hh[i][j] = ((h+n[i])->histo)[j];
 	t = AlloDouble(p->ntemp);								// temperature vector
 	for (i=0;i<p->ntemp;i++)
-		t[n[i]] = p->temp[i];
+		t[i] = p->temp[n[i]];						// (as the histograms: it was t[n[i]] = temp[i], right only for sorted or reversed input)
 	binok = AlloInt(h->nbin);
 
 	// print out -log(Z)
@@ -144,7 +144,10 @@ void Parser(char *fname, struct param_s *p)
         if ( !sscanf(aux,"title %s",p->title) ) Error("Cannot read title in inputfile");
 
        if (!strncmp(aux,"ntemp",5))
-        if ( !sscanf(aux,"ntemp %d",&p->ntemp) ) Error("Cannot read ntemp in inputfile");
+        {
+          if ( !sscanf(aux,"ntemp %d",&p->ntemp) ) Error("Cannot read ntemp in inputfile");
+          if (p->ntemp<1 || p->ntemp>NTEMPMAX) Error("ntemp out of range (NTEMPMAX)");
+        }
 
        if (!strncmp(aux,"ebin",4))
          if ( !sscanf(aux,"ebin %lf",&p->ebin) ) Error("Cannot read ebin in inputfile");

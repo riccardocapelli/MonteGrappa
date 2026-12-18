@@ -80,10 +80,9 @@ temperatures are in the same units as energies.
 \paragraph{Input syntax.} All input files are plain text. In the parameter
 files of \kw{montegrappa} and \kw{grappino} each line starts with a keyword
 followed by its arguments; anything after them (e.g.\ a comment after
-\kw{#}) is ignored. A keyword is recognized when the line \emph{starts}
-with it, so keywords must begin at the first column; unknown keywords are
-ignored silently, so check the log (each recognized keyword is echoed on
-standard error). \emph{Flag} keywords switch an option on when they appear
+\kw{#}) is ignored. A keyword is recognized when it is the first word of the
+line (it may be indented); an unknown keyword is ignored with a warning
+(each recognized keyword is echoed on standard error). \emph{Flag} keywords switch an option on when they appear
 alone and off when followed by \kw{0} (e.g.\ \kw{hb 0}). Polymer and
 potential files are divided in chapters introduced by a line
 \kw{[ name ]}.

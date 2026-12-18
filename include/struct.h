@@ -95,10 +95,6 @@ struct s_back
 	double e_dih;			// dihedral energy
 	double e_hfs;			// H fields energy
 	double ext;			// largest distance of its sidechain atoms from this backbone atom
-	int nshell;			// number of backbone atoms in the shell
-	int *shell;			// atoms in the shell
-	int *shell_p;			// ... which chain it belongs to
-	bool shellflag;
 	double d2_next;			// square distance to the next backbone
 	double a_next;			// angle
 	double d_next;			// dihedral
@@ -321,9 +317,9 @@ struct s_mc_parms
 	int tcheckpoint;	// wall-clock seconds between checkpoints when ncheckpoint<=0
 	int tmginfo;		// wall-clock seconds between updates of the file mginfo (0: not written)
 	FILE *flog;
-	int shell;		// 1=activate shell
-	int nshell;		// update shell every %d step
-	double r2shell;		// square distance to be in the shell of a backbone atom
+	int shell;		// neighbour lists of the previous versions: read and ignored (the cell list replaces them)
+	int nshell;
+	double r2shell;
 	int ntemp;		// number of temperatures (replicas)	
 	#ifdef ACTIVE_MPI
 	double T[NREPMAX];	// temperatures
@@ -401,13 +397,12 @@ struct s_mc_parms
 
 	int chi2start;
 	
-	int ishell;
 
 	#ifdef STEMPERING
 	struct st_stuff	*p;
 	#endif
 
-	int iT_bias; 	//if replica index > iT_bias, no local move -> no shells
+	int iT_bias; 	// ranks from iT_bias on do not use the local move
 	int nreplicas; // if nreplicas==ntemp, load a different polymer for each replica; if nreplicas==1 load the same polymer for each replica
 	char input_names[NREPMAX][FNAMEMAX];
 };

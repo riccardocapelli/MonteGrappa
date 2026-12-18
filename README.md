@@ -51,9 +51,12 @@ not) and set the variable
 
 	$ export OMP_NUM_THREADS=N
 
-where N is the number of threads you want to use. Performances are
-system and parameters dependent: always test your configuration before
-running long simulations.
+where N is the number of threads you want to use. Only the calculation
+of the total energy of systems of several chains (done when a frame is
+recorded for the optimization of the potential, at the exchanges and by
+echeck) is parallel, over the chains: the Monte Carlo moves are not, so
+a run of a single chain gains nothing. Always test your configuration
+before running long simulations.
 
 ================ CUSTOM INSTALLATION ====================================
 
@@ -105,7 +108,7 @@ The tools can be compiled alone, with the commands
 
 	$ make check          (about 1 min; also builds montegrappa_mpi if mpicc is found,
 	                       and montegrappa_st for simulated tempering if gsl-config is)
-	$ make check-asan     (memory errors, about 1.5 min)
+	$ make check-asan     (memory errors, about 4 min)
 	$ make check-stat     (detailed balance, a few minutes)
 
 See tests/README.md.

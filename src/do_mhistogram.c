@@ -880,6 +880,7 @@ int GMHequation_df (const gsl_vector *ff, void *params, gsl_matrix *J)
   GMHequation (ff,params,eqq);
 
 
+  gsl_matrix_set_identity (J);				// the temperatures left out (useit=0) keep their f: without their rows the matrix was singular
   for (iT=0;iT<ntemp;++iT)
 	  if (useit[iT])
 		  for (i=0;i<ntemp;++i)

@@ -280,6 +280,27 @@ static double BGS_Weight(double **L, double *g, int nang)
 	return DetTriang(L,nang) * exp(-0.5*Squared_n_Norma(g,nang));
 }
 
+// closure of the segment moved by the biased Gaussian step at the bond k - k+1, and of the backrub at the
+// CAs iw-3 and iw+3: fixed windows around the starting geometry, to hold before and after the move
+// (see FlipConstraints in mc.c)
+static int BGSClosure(struct s_polymer *p, int ip, int k)
+{
+	struct s_back *b = (p+ip)->back;
+
+	if (DAbs( Dist2( (b+k)->pos, (b+k+1)->pos ) - (b+k)->d2_next ) > 0.05) return 0;
+	return CheckAngleRange(p,ip,k,k+1,2.0) && CheckLockedDihedralRange(p,ip,k,k+2,2.0);
+}
+
+static int BackRubConstraints(struct s_polymer *p, int ip, int iw, struct s_mc_parms *parms)
+{
+	int out;
+	struct s_back *b = (p+ip)->back;
+
+	if ( DAbs( Angle( (b+iw-4)->pos, (b+iw-3)->pos, (b+iw-2)->pos, p->tables, &out) - (b+iw-3)->a_next ) > 5.0 ) return 0;
+	if ( DAbs( Angle( (b+iw+2)->pos, (b+iw+3)->pos, (b+iw+4)->pos, p->tables, &out) - (b+iw+3)->a_next ) > 5.0 ) return 0;
+	return CheckLockedDihedralRange(p,ip,iw-3,iw+4,parms->d_cloose);		// locked dihedrals stay (only iw-3, iw-2, iw+3, iw+4 change)
+}
+
 int localpivot(int ip,int iw,struct s_polymer *p, struct s_polymer *oldp,struct s_polymer *fragment,struct s_potential *pot,int nmul,struct s_mc_parms *parms, double t)
 {
   
@@ -383,7 +404,7 @@ int localpivot(int ip,int iw,struct s_polymer *p, struct s_polymer *oldp,struct 
 
     struct s_back *b = (p+ip)->back;
     struct s_polymer *f = fragment+ip;
-    int kd[nmul],k;
+    int kd[nmul],k,okold;
     double rnd,r;
 
     // free dihedrals of the segment (see BGS_GMatrix)
@@ -416,13 +437,13 @@ int localpivot(int ip,int iw,struct s_polymer *p, struct s_polymer *oldp,struct 
     InvertTriang(f->Y,f->L,nang);
     TransposedMatOnVect(f->Y,f->g_ang,f->d_ang,nang);
 
+    okold = BGSClosure(p,ip,iw+nmul-1);						// closure before the move
     for (m=0;m<nang;++m)
       ok *= PivotForward((p+ip),kd[m]-1,f->d_ang[m],iw+nmul-1-kd[m],parms);
 
     // the bond, angles and locked dihedrals that join the segment to the rest of the chain
-    if (DAbs( Dist2( (b+iw+nmul-1)->pos, (b+iw+nmul)->pos ) - (b+iw+nmul-1)->d2_next ) > 0.05) ok=0;
-    if (ok) ok = CheckAngleRange(p,ip,iw+nmul-1,iw+nmul,2.0);
-    if (ok) ok = CheckLockedDihedralRange(p,ip,iw+nmul-1,iw+nmul+1,2.0);
+    // the segment must still be bound to the rest of the chain (and it was before the move)
+    if (ok) ok = okold && BGSClosure(p,ip,iw+nmul-1);
 
     if (ok && !parms->nosidechains)
       ok = AddSidechain(p,ra,rb,ip);
@@ -503,8 +524,7 @@ int LocalMove(struct s_polymer *p, struct s_polymer *oldp,struct s_polymer *frag
 static int BackRubMove(struct s_polymer *p, struct s_polymer *oldp,struct s_potential *pot,struct s_mc_parms *parms,double t,int newrot)
 {
   int ok=1;
-  int iw,ip,ra,rb;
-  int out;
+  int iw,ip,ra,rb,okold;
 
   double dw,deltaE;
 
@@ -537,15 +557,11 @@ static int BackRubMove(struct s_polymer *p, struct s_polymer *oldp,struct s_pote
   if (!parms->nohfields)
       deltaE -= GetHFields(p,parms->npol);
 
+  okold = BackRubConstraints(p,ip,iw,parms);						// constraints before the move
   ok=BackFlip(p+ip,iw,dw);
 
-  if (ok)
-    if( DAbs( Angle( (((p+ip)->back)+iw-4)->pos, (((p+ip)->back)+iw-3)->pos, (((p+ip)->back)+iw-2)->pos,p->tables,&out)-(((p+ip)->back)+iw-3)->a_next) > 5.0)
-      ok=0;
-  if (ok)
-    if( DAbs( Angle( (((p+ip)->back)+iw+2)->pos, (((p+ip)->back)+iw+3)->pos, (((p+ip)->back)+iw+4)->pos,p->tables,&out)-(((p+ip)->back)+iw+3)->a_next) > 5.0)
-      ok=0;
-  if (ok) ok = CheckLockedDihedralRange(p,ip,iw-3,iw+4,parms->d_cloose);		// locked dihedrals stay (only iw-3, iw-2, iw+3, iw+4 change)
+  // bond angles at the two pivots and locked dihedrals: before and after the move
+  if (ok) ok = okold && BackRubConstraints(p,ip,iw,parms);
 
   if (ok)
   {

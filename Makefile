@@ -127,24 +127,29 @@ all:
 # tests (see tests/run_tests.sh)
 check:
 	$(MAKE) montegrappa grappino mgp2pdb dcd2pdb
+	if command -v gsl-config >/dev/null 2>&1; then $(MAKE) mhistogram; fi
 	if command -v $(MPICC) >/dev/null 2>&1; then $(MAKE) version=MPI; fi
 	if command -v gsl-config >/dev/null 2>&1; then $(MAKE) version=STEMPERING MC_BIN=$(BINDIR)/montegrappa_st; fi
 	tests/run_tests.sh
 
+# (simulated tempering with the sanitizers too, where GSL is found: objects and name of its own)
+ASAN_FLAGS = -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined $(WARN)
 check-asan:
 	$(MAKE) version=ASAN montegrappa grappino
-	tests/run_tests.sh --asan errors regression echeck restart cells tools avbmc
+	if command -v gsl-config >/dev/null 2>&1; then $(MAKE) version=STEMPERING OBJDIR=obj/STASAN CFLAGS="$(ASAN_FLAGS)" \
+		LDLIBS="-lm -fsanitize=address,undefined $(GSL_LIBS)" MC_BIN=$(BINDIR)/montegrappa_st_asan; fi
+	tests/run_tests.sh --asan errors regression echeck restart cells tools avbmc stempering
 
 check-stat:
 	$(MAKE) montegrappa
 	tests/run_tests.sh stat
 
 cleanobj:
-	rm -rf obj/SERIAL obj/STEMPERING obj/MPI obj/ASAN obj/TOOLS
+	rm -rf obj/SERIAL obj/STEMPERING obj/STASAN obj/MPI obj/ASAN obj/TOOLS
 	rm -f src/mhistogram/*.o
 
 clean: cleanobj
-	rm -f $(BINDIR)/montegrappa $(BINDIR)/montegrappa_mpi $(BINDIR)/montegrappa_asan $(BINDIR)/montegrappa_st \
+	rm -f $(BINDIR)/montegrappa $(BINDIR)/montegrappa_mpi $(BINDIR)/montegrappa_asan $(BINDIR)/montegrappa_st $(BINDIR)/montegrappa_st_asan \
 	      $(BINDIR)/grappino $(BINDIR)/grappino_asan $(BINDIR)/mgp2pdb $(BINDIR)/mgp2pdb_asan \
 	      $(BINDIR)/dcd2pdb $(BINDIR)/dcd2pdb_asan $(BINDIR)/mhistogram
 

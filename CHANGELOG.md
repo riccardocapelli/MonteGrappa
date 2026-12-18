@@ -20,6 +20,10 @@ faster engine.
 - Neighbour lists (`shell`, `r2shell`, `nshell`) gave wrong energies: the lists were not updated after mpivot, movecom, moverot, the cluster moves, avbmc and cbmc, and a multiple flip moved the atoms beyond their skin, so pairs coming into range were missed. The keywords are now accepted and ignored with a warning: the cell list (`cells`) does the same job exactly. Simulations that used `shell` should be repeated.
 - Simulated tempering, multiple-histogram equations: the free energy of the last temperature added was computed leaving out its samples at the energies that the other temperatures had not visited, and was wrong by the logarithm of their fraction (0.05 with 5% of them); density of states and weights followed. Same fix in `mhistogram`.
 - Simulated tempering: at the first and last temperature the only possible jump was proposed with probability 1 instead of 1/2, without correcting the acceptance: the two ends were visited half as much as their weights say (the sampling at each temperature was canonical, but the adaptive method saw them as badly sampled). The jump out of the ladder is now proposed and rejected.
+- Constraints of the moves (the windows of `a_cloose`, `d_cloose`, `r_cloose`, and the fixed ones on the closure of `movebias` and on the angles of `backrub`) are required before the move as well as after it: a move could enter a window that another move, with a wider one or none, had left, but never leave it, against detailed balance. Runs combining these moves with flips or loose pivots differ from before.
+- grappino `use_nativedist`: the radius of a well is slightly larger than the native distance times `k_native_r` (with the default 1, rounding left most native pairs out of their own well: 30 of 76 contacts of 1YPC had their energy). `atomtypes go_aa`: the first amino acid that is not a glycine has type 1, as the H fields number them (it had type 2 when the chain started with a glycine).
+- grappino, reading the pdb: TER starts a new chain also without a new chain letter (two chains with the same or no letter were one); of the alternate locations of an atom the first one is kept, whatever its letter (atoms with only B were lost); residues with insertion codes and chains of fewer than 3 backbone atoms with sidechains are errors (they gave overlapping atoms and a write past an array).
+- mhistogram: the temperatures were given to the wrong histograms unless the files were listed by increasing or decreasing temperature; the highest energy bin of a file could be lost; the equations were singular when a temperature was left out (`deltat`, `ignoreb`); empty or constant energy files, too many temperatures and energies in the last allowed bin are errors instead of memory errors.
 
 ### Speed
 
@@ -31,6 +35,7 @@ faster engine.
 - Each entry of a contact list knows the position of the reverse entry in the list of its partner, so a residue is removed from the lists of its neighbours without searching them, and the sidechains are rebuilt from offsets computed once for each rotamer instead of their sines and cosines: another 4-5%, same trajectory.
 - The cell list keeps a compact copy of all the atoms of each residue (positions and types), updated with its sphere; with it the energy of a pair of residues computes the distances of an atom from all the atoms of the other residue together, and skips the parameters of the pairs of atoms farther than any interaction. Same trajectory, 1PGB 7% faster (the potentials with hydrogen bonds keep the previous function). In all, the Monte Carlo of 1PGB is 2 times faster than at the start of these changes.
 - Cell list (systems of many chains): a residue is in the cell of the centre of the sphere containing its atoms instead of its backbone atom, so the cells only need to span the radius of those spheres (about half the extent of the sidechains) and contain fewer candidates; the candidates are put in order through a bitmap instead of an insertion sort. Same trajectory, 16 all-atom TTR(105-115) chains in a periodic box 2.2 times faster.
+- The move of a sidechain uses the cell list as the other moves (it scanned all the residues); the replicas of parallel tempering no longer send each other the rotamers at every exchange (they are the same); the OpenMP loop of the pivot move, over a few atoms, is removed. Same trajectories.
 
 ### Restart
 
@@ -46,6 +51,7 @@ faster engine.
 - A restart from a checkpoint written at the last step of a run did one step more.
 - With MPI, a restart from checkpoints that are not all of the same run and step (a job killed while the ranks were writing them) stops with an error: the replicas used to exchange at different steps and then hang.
 - Simulated tempering: when it ends the simulation (`st_tstop`, `st_ntmax` reached, `nconf` structures harvested) the run is closed as usual (last conformation, summary, files) and the following runs and the optimization are skipped; it called exit() in the middle of a step.
+- A restart stops with an error if an output file is shorter than it was at the checkpoint (it was filled with zeros).
 - kill -USR1 (soft exit) writes a checkpoint at the end of the current step and stops the program.
 
 ### Periodic box
@@ -92,6 +98,7 @@ Checkpoints of earlier versions cannot be read.
 
 - A line of the backbone, sidechains or rotamers of the polymer file that cannot be read (e.g. an atom type longer than 4 characters) is an error, and so is a chain whose backbone atoms are not numbered from 0 without gaps: such lines were skipped, leaving an atom in the origin or a crash.
 - An unknown chapter of the potential file (e.g. `[ pair ]`) is an error: its lines were read as those of the previous chapter.
+- Keywords of the parameter file are whole words (`nstep_exchange` was read as `nstep`); an unknown keyword gives a warning; a move with frequency 0 is an error (it was done once).
 - Integer keywords of the parameter file refuse values that are not integers (`nstep 1e6` was read as 1) and, for `nstep`, negative ones; keywords can be indented (they were ignored).
 - `[ dihedral_weight ]` without `g_dihbin` and `e_dih` in `[ global ]` is an error (it read outside the table).
 - A line with `[` and no `]` longer than 100 characters overflowed a buffer.

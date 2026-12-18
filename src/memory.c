@@ -70,13 +70,7 @@ struct s_polymer *AlloPolymer(int npol, int nback, int nside, int nrot, int nato
 			(((p+ipol)->back)+ires)->contacts_p = (int *) calloc(NCONTMAX,sizeof(int));
 			(((p+ipol)->back)+ires)->contacts_r = (int *) calloc(NCONTMAX,sizeof(int));
 			(((p+ipol)->back)+ires)->e = (double *) calloc(NCONTMAX,sizeof(double));
-			if (shell)
-			{
-				(((p+ipol)->back)+ires)->shell = (int *) calloc(NSHELLMAX,sizeof(int));
-				(((p+ipol)->back)+ires)->shell_p = (int *) calloc(NSHELLMAX,sizeof(int));
-			}
 			(((p+ipol)->back)+ires)->ncontacts = 0;
-			(((p+ipol)->back)+ires)->nshell = 0;
 			(((p+ipol)->back)+ires)->move = 1;
 
 
@@ -166,11 +160,6 @@ void FreePolymer(struct s_polymer *p,int npol, int nback, int nside, int shell, 
 				{
 					free((((((p+ipol)->back)+ires)->side)+iside)->rot);
 				}
-			}
-			if (shell)
-			{
-				free((((p+ipol)->back)+ires)->shell);
-				free((((p+ipol)->back)+ires)->shell_p);
 			}
 
 			if (!noside)

@@ -138,8 +138,6 @@ int main(int argc, char *argv[])
 		fprintf(stderr,"Simulation parameters:\n");
 		parms = ReadMcParms(argv[3],restart);
 		if (parms->seed==-1) parms->seed = TimeSeed();			// decided once, before it is sent to the other ranks
-		//speedup calculation
-		parms->r2shell=(parms->r2shell)*(parms->r2shell);
 	
 		// square the r_contact (hfields)
 		parms->r_contact=(parms->r_contact)*(parms->r_contact);
@@ -340,24 +338,6 @@ int main(int argc, char *argv[])
 
 	ematold = AlloDoubleMatrix(ntypes,ntypes);
 	#endif
-	// the shell list is rebuilt only every nshell steps: its radius must exceed the
-	// interaction range by a skin, otherwise pairs entering the range are missed
-	if (parms->shell)
-	{
-		double r2max=0., rshell;
-		int it,jt;
-		for (it=0;it<ntypes;++it)
-			for (jt=0;jt<ntypes;++jt)
-				if ((u->r_2)[it][jt] > r2max) r2max = (u->r_2)[it][jt];
-		rshell = sqrt(r2max) + SHELL_SKIN;
-		if (parms->r2shell < rshell*rshell)
-		{
-			if (my_rank==0) fprintf(stderr,"WARNING: r2shell=%lf is too small for interactions up to %lf A: using %lf\n",
-						sqrt(parms->r2shell),sqrt(r2max),rshell);
-			parms->r2shell = rshell*rshell;
-		}
-	}
-
 	SetPairCutoff(u,ntypes);
 	if (parms->movetype[13]!=-1 && (u->boxtype!='p' || 2*parms->avb_rin >= u->lbox)) Error("avbmc needs a periodic box of side larger than 2*avb_rin");
 	if (parms->hb && my_rank==0 && CheckHBReferences(startp,u,parms->npol,nat))
@@ -368,12 +348,11 @@ int main(int argc, char *argv[])
 	parms->rigid = parms->disentangle ? -1 : RigidMargin(startp,u,parms->npol,nat,parms->hb,parms->nosidechains);
 	fprintf(fproc,"Rigid margin of pivot moves: %d\n",parms->rigid);
 
-	// cell list for the energy of moved residues (not with shells, which play the same role)
+	// cell list for the energy of moved residues
 	{
 		int nres=0;
 		for (i=0;i<parms->npol;++i) nres += (startp+i)->nback;
-		if (!parms->shell)
-			CellsAlloc(polymer,startp,parms->npol,parms->cells==1,parms->cells==-1 && nres>=CELLS_AUTO_MIN);
+		CellsAlloc(polymer,startp,parms->npol,parms->cells==1,parms->cells==-1 && nres>=CELLS_AUTO_MIN);
 	}
 	CheckOverlaps(startp,u,parms,parms->npol,parms->nosidechains,1,fproc);
 
@@ -464,16 +443,7 @@ int main(int argc, char *argv[])
 			#endif
 		}
 
-		if (parms->shell==1)
-		{
-			
-			SetTrueShellFlags(polymer,parms);
-			UpdateShell(polymer,parms);
-			SetFalseShellFlags(polymer,parms);
-
-		}
 		#ifdef ACTIVE_MPI
-		if (parms->shell==1) 	UpdateShell(replica,parms);
 		#endif
 
 		#ifdef ACTIVE_MPI

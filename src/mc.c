@@ -200,8 +200,6 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 	unsigned long long istep=0;
 	char fchkp[FNAMEMAX];
 		
-	if(parms->shell==1)
-		parms->ishell=0;
 	
 	#ifdef OPTIMIZEPOT
 	struct s_optimizepot *op = p->op;
@@ -223,7 +221,7 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 	MPI_Status astatus=mpiparms->astatus;
 	
 	int ptempering_count=0;
-	int ex_count[(parms->ntemp)-1],ex_acc[(parms->ntemp)-1];
+	int ex_count[parms->ntemp>1 ? parms->ntemp-1 : 1],ex_acc[parms->ntemp>1 ? parms->ntemp-1 : 1];	// (never of length 0)
 	for (i=0;i<parms->ntemp-1;++i) { ex_count[i]=0; ex_acc[i]=0; }
 	t=parms->T[my_rank];
 
@@ -572,24 +570,6 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 		
 		
 //		fprintf(stderr,"ETOT\t%lf\n",p->etot);
-		// update shell
-		if (parms->shell==1)
-		{//DEBUG SHELL
-                        if( istep%parms->nshell==0)
-			{
-                          SetTrueShellFlags(p,parms);
-			  UpdateShell(p,parms);
-			  SetFalseShellFlags(p,parms);
-                          CopyShell(p,oldp,parms);		
-			  parms->ishell=0;		
-			}
-			if ( ( parms->ishell == 1 ) && ok>-1)
-			{
-				UpdateShell(p,parms);
-	                        CopyShell(p,oldp,parms);
-				parms->ishell=0;
-			}
-		}		
 //ASTEMPERING 	
 		#ifdef STEMPERING	
 		if (parms->stempering)
@@ -803,17 +783,52 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 }
 
 /*****************************************************************************
+ Constraints of the moves (a_cloose, d_cloose, r_cloose and the fixed windows of
+ the local moves) are windows around the geometry of the starting structure.
+ A move is accepted only if they hold both before and after it: testing only
+ the new conformation would let the move enter a window that another move
+ (with a wider one, or none) had left, but never leave it, which breaks
+ detailed balance.
+ *****************************************************************************/
+// flip of the backbone atoms iw1..iw2: bond angles at iw1-1 and iw2+1, locked dihedrals iw1-1, iw1, iw2+1, iw2+2
+static int FlipConstraints(struct s_polymer *p, int ip, int iw1, int iw2, struct s_mc_parms *parms)
+{
+	int out;
+	struct s_back *b = (p+ip)->back;
+
+	if (parms->a_cloose>0)
+	{
+		if (iw1-2>=0)
+			if ( DAbs( Angle( (b+iw1-2)->pos, (b+iw1-1)->pos, (b+iw1)->pos, (p+ip)->tables, &out) - (b+iw1-1)->a_next) > parms->a_cloose || out==0 ) return 0;
+		if (iw2+2<(p+ip)->nback)
+			if ( DAbs( Angle( (b+iw2)->pos, (b+iw2+1)->pos, (b+iw2+2)->pos, (p+ip)->tables, &out) - (b+iw2+1)->a_next) > parms->a_cloose || out==0 ) return 0;
+	}
+	return CheckLockedDihedralRange(p,ip,iw1-1,iw1,parms->d_cloose) && CheckLockedDihedralRange(p,ip,iw2+1,iw2+2,parms->d_cloose);
+}
+
+// loose pivot stretching the bond k - k+1: its length, the angles at k and k+1, the locked dihedrals k..k+2
+static int LPivotConstraints(struct s_polymer *p, int ip, int k, struct s_mc_parms *parms)
+{
+	struct s_back *b = (p+ip)->back;
+
+	if (k>=0 && k+1<(p+ip)->nback)
+		if ( DAbs( Dist2( (b+k)->pos, (b+k+1)->pos ) - (b+k)->d2_next ) > parms->r_cloose * parms->r_cloose ) return 0;
+	return CheckAngleRange(p,ip,k,k+1,parms->a_cloose) && CheckLockedDihedralRange(p,ip,k,k+2,parms->d_cloose);
+}
+
+/*****************************************************************************
  Make a flip in a random backbone atom
 	 returns 1 if it could make the move, 0 if nothing was done
  *****************************************************************************/
 int MoveBackboneFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms, struct s_potential *pot,
 		unsigned long long istep, int debug, double t)
 {
-	int iw,ip,ok=0,out,ra,rb;
+	int iw,ip,ok=0,okold,ra,rb;
 	double dw,deltaE=0.;
 
 	ip = irand(parms->npol);						// which chain to move
 	iw = irand( (p+ip)->nback );						// which backbone to move
+	okold = FlipConstraints(p,ip,iw,iw,parms);				// constraints before the move
 
 	#ifdef DEBUG
 	 if (debug>2) fprintf(stderr,"step=%d flip ip = %d iw=%d\n",istep,ip,iw); fflush(stderr);
@@ -863,18 +878,8 @@ int MoveBackboneFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_par
 		ok *= AddSidechain(p,ra,rb,ip);
 	}
 
-	// check if constrains are violated
-
-	if (parms->a_cloose>0)
-	{
-		if (iw-2>=0)
-			if ( DAbs( Angle( (((p+ip)->back)+iw-2)->pos, (((p+ip)->back)+iw-1)->pos, (((p+ip)->back)+iw)->pos, (p+ip)->tables, &out)
-			- (((p+ip)->back)+iw-1)->a_next) > parms->a_cloose || out==0) ok=0;
-		if (ok && iw+2<(p+ip)->nback)
-			if ( DAbs( Angle( (((p+ip)->back)+iw)->pos, (((p+ip)->back)+iw+1)->pos, (((p+ip)->back)+iw+2)->pos, (p+ip)->tables, &out)
-					- (((p+ip)->back)+iw+1)->a_next) > parms->a_cloose || out==0) ok=0;
-	}
-	if (ok) ok = CheckLockedDihedralRange(p,ip,iw-1,iw+2,parms->d_cloose);			// a flip of iw changes the dihedrals iw-1..iw+2
+	// constraints, before and after the move
+	if (ok) ok = okold && FlipConstraints(p,ip,iw,iw,parms);
 
 	// calculate new energy
 	if (ok)
@@ -970,14 +975,6 @@ static void CopyResidue(struct s_back *from, struct s_back *to, int contacts)
 		to->ncontacts = from->ncontacts;
 	}
 
-	//shell
-	for (k=0;k<from->nshell;++k)
-	{
-	
-		(to->shell)[k] = (from->shell)[k];
-		(to->shell_p)[k] = (from->shell_p)[k];
-	}
-	to->nshell = from->nshell;
 
 }
 
@@ -1004,12 +1001,6 @@ void CopyResiduePositions_NOCONT(struct s_back *from, struct s_back *to)
         }
 
 
-	for (k=0;k<to->nshell;++k)
-        {
-                (to->shell)[k] = (from->shell)[k];
-                (to->shell_p)[k] = (from->shell_p)[k];
-        }
-        to->nshell = from->nshell;
 
 }
 
@@ -1249,16 +1240,6 @@ int MoveBackbonePivot(struct s_polymer *p,struct s_polymer *oldp, struct s_poten
 	{
 	        UpdateMonomerRange(p,oldp,ra,rb,ip,0);                               // update oldp
 
-		if(parms->shell==1 )		// if shells are active, update them 
-		{
-//			UpdateShell(p,parms);
-//			CopyShell(p,oldp,parms);
-			parms->ishell=1;
-			if (iw < half )
-			  UpdateShellFlags(p,ip,0,iw);
-			else
-                          UpdateShellFlags(p,ip,iw,(p+ip)->nback-1);
-		}
 		p->etot += deltaE;
 		parms->acc ++;
 	}
@@ -1393,12 +1374,6 @@ int MoveMultiplePivot(struct s_polymer *p, struct s_polymer *oldp, struct s_pote
 
 
 
-		if(parms->shell==1 )            // if shells are active, update them 
-                {
-                    //    UpdateShell(p,parms);
-                      //  CopyShell(p,oldp,parms);
-                        parms->ishell=1;
-                }
  
 		p->etot += deltaE;
 		parms->acc ++;
@@ -1567,7 +1542,7 @@ int MoveSidechain(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms 
 	(((p+ip)->back)+iw)->irot = ir;
 	ok = AddSidechain(p,iw,iw,ip);
 
-	deltaE += EnergyMonomer(p,pot,iw,ip,mc_parms->npol,1,mc_parms->shell,mc_parms->nosidechains,mc_parms->disentangle,mc_parms->hb);			// new energy of iw with the others
+	deltaE += EnergyMonomerRange(p,pot,iw,iw,ip,mc_parms->npol,0,1,mc_parms->nosidechains,mc_parms->disentangle,mc_parms->hb);	// (with the cell list)			// new energy of iw with the others
 	//deltaE += EnergyMonomer(p,pot,iw,ip,mc_parms->npol,1,0,mc_parms->nosidechains,mc_parms->disentangle,mc_parms->hb); 
 	
 	if (!mc_parms->nohfields)
@@ -1679,12 +1654,10 @@ void CompareStructures(struct s_polymer *a, struct s_polymer *b, int nc, int nat
 
 int MoveLoosePivot(struct s_polymer *p, struct s_polymer *oldp, struct s_potential *pot, int nmul, struct s_mc_parms *parms, double t)
 {
-      int half,ok=1,m,iw,ip,idir,ra,rb;
-      double dw=0,deltaE,rc2;
+      int half,ok=1,okold,m,iw,ip,idir,ra,rb;
+      double dw=0,deltaE;
 
       if(nmul<0) nmul=2+irand(-nmul-1);                     //generate random nmul in [2,-mul] if required
-
-      rc2 = parms->r_cloose * parms->r_cloose;
 
       ip = irand(parms->npol);
       half = (p+ip)->nback / 2;
@@ -1717,6 +1690,7 @@ int MoveLoosePivot(struct s_polymer *p, struct s_polymer *oldp, struct s_potenti
 				deltaE -= GetHFields(p,parms->npol);													  // old H fields energy
 		  
 		  
+            okold = LPivotConstraints(p,ip,iw-nmul-1,parms);                                                // constraints before the move
             for (m=0;m<nmul;++m)                                                                            // apply nmul pivot moves
                   if ( (((p+ip)->back)+iw+1-m)->move == 1 )                                           // PivotBackward(k) changes dihedral k
                   {
@@ -1725,10 +1699,8 @@ int MoveLoosePivot(struct s_polymer *p, struct s_polymer *oldp, struct s_potenti
 
                         ok *= PivotBackward((p+ip),iw+1-m,dw,nmul-m,parms);                     // moves iw-1-m => overall moves in [iw-nmul,iw-1] (and sidechains of iw-imul-1 and iw)
                   }
-            if (iw-nmul-1>=0)
-                  if ( DAbs(Dist2( (((p+ip)->back)+iw-nmul)->pos, (((p+ip)->back)+iw-nmul-1)->pos ) - (((p+ip)->back)+iw-nmul-1)->d2_next) > rc2 ) ok=0;           // if covalent bond is broken
-            // the stretched bond changes the angles at iw-nmul-1, iw-nmul and the dihedrals iw-nmul-1..iw-nmul+1
-            if (ok) ok = CheckAngleRange(p,ip,iw-nmul-1,iw-nmul,parms->a_cloose) && CheckLockedDihedralRange(p,ip,iw-nmul-1,iw-nmul+1,parms->d_cloose);
+            // the stretched bond iw-nmul-1 - iw-nmul, the angles at its ends and the dihedrals iw-nmul-1..iw-nmul+1: before and after the move
+            if (ok) ok = okold && LPivotConstraints(p,ip,iw-nmul-1,parms);
 
             if (ok==1)
             {
@@ -1768,6 +1740,7 @@ int MoveLoosePivot(struct s_polymer *p, struct s_polymer *oldp, struct s_potenti
 		    if (!parms->nohfields)
 				deltaE -= GetHFields(p,parms->npol);													  // old H fields energy
 
+            okold = LPivotConstraints(p,ip,iw+nmul,parms);                                     // constraints before the move
             for (m=0;m<nmul;++m)                                                               // apply nmul pivot moves
 				if ( (((p+ip)->back)+iw+m)->move == 1 )                                        // PivotForward(k) changes dihedral k+1
 				{
@@ -1776,10 +1749,8 @@ int MoveLoosePivot(struct s_polymer *p, struct s_polymer *oldp, struct s_potenti
 
 					ok *= PivotForward((p+ip),iw-1+m,dw,nmul-m,parms);                            // moves iw+1+m => overall moves in [iw+1,iw+nmul]
 				}
-            if (iw+nmul+1<(p+ip)->nback)
-                  if ( DAbs(Dist2( (((p+ip)->back)+iw+nmul)->pos, (((p+ip)->back)+iw+nmul+1)->pos ) - (((p+ip)->back)+iw+nmul)->d2_next) > rc2 ) ok=0;           // if covalent bond is broken
-            // the stretched bond changes the angles at iw+nmul, iw+nmul+1 and the dihedrals iw+nmul..iw+nmul+2
-            if (ok) ok = CheckAngleRange(p,ip,iw+nmul,iw+nmul+1,parms->a_cloose) && CheckLockedDihedralRange(p,ip,iw+nmul,iw+nmul+2,parms->d_cloose);
+            // the stretched bond iw+nmul - iw+nmul+1, the angles at its ends and the dihedrals iw+nmul..iw+nmul+2: before and after the move
+            if (ok) ok = okold && LPivotConstraints(p,ip,iw+nmul,parms);
 
             if (ok==1)
             {
@@ -1849,7 +1820,7 @@ void SoftExit(int sig)
 int MoveMultipleFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms, struct s_potential *pot,
 		unsigned long long istep, int debug, double t)
 {
-	int iw1,iw2,ip,ok=0,i,out,ra,rb;
+	int iw1,iw2,ip,ok=0,okold,i,ra,rb;
 	double dw,deltaE=0;
 
 	ip = irand(parms->npol);						// which chain to move
@@ -1888,6 +1859,7 @@ int MoveMultipleFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_par
 	// make the move in p
 
 	dw = parms->dw_mflip * (0.5 - frand());					// angle to flip, up to +-dw_mflip/2
+	okold = FlipConstraints(p,ip,iw1,iw2,parms);				// constraints before the move
 	ok = FlipFragment((p+ip),iw1,iw2,dw);					// make the flip
 
 	if (ok==0)
@@ -1897,18 +1869,8 @@ int MoveMultipleFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_par
 		return 0;
 	}
 
-	// check if constrains are violated
-	if (parms->a_cloose>0)
-	{
-		if (iw1-2>=0)
-			if ( DAbs( Angle( (((p+ip)->back)+iw1-2)->pos, (((p+ip)->back)+iw1-1)->pos, (((p+ip)->back)+iw1)->pos, (p+ip)->tables, &out)
-			- (((p+ip)->back)+iw1-1)->a_next) > parms->a_cloose  || out==0 ) ok=0;
-		if (ok && iw2+2<(p+ip)->nback)
-			if ( DAbs( Angle( (((p+ip)->back)+iw2)->pos, (((p+ip)->back)+iw2+1)->pos, (((p+ip)->back)+iw2+2)->pos, (p+ip)->tables, &out)
-					- (((p+ip)->back)+iw2+1)->a_next) > parms->a_cloose  || out==0 ) ok=0;
-	}
-	// flipping [iw1,iw2] changes the dihedrals iw1-1, iw1, iw2+1 and iw2+2
-	if (ok) ok = CheckLockedDihedralRange(p,ip,iw1-1,iw1,parms->d_cloose) && CheckLockedDihedralRange(p,ip,iw2+1,iw2+2,parms->d_cloose);
+	// constraints, before and after the move
+	if (ok) ok = okold && FlipConstraints(p,ip,iw1,iw2,parms);
 
 	if (ok) ok = AddSidechain(p,ra,rb,ip);
 
@@ -2018,12 +1980,6 @@ int MoveCoM(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms
 	{
 		UpdateMonomerRange(p,oldp,0,(p+ip)->nback-1,ip,0);							// update oldp
 	
-                if(parms->shell==1 )            // if shells are active, update them 
-                {
-	//		UpdateShell(p,parms);
-          //              CopyShell(p,oldp,parms);
-                        parms->ishell=1;
-                }
 
 		p->etot+=deltaE;
 		parms->acc ++;
@@ -2079,12 +2035,6 @@ int MoveRotation(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *
         {
 
                 UpdateMonomerRange(p,oldp,0,(p+ip)->nback-1,ip,0); 
-       		if(parms->shell==1 )            // if shells are active, update them 
-        	{
-           //     	UpdateShell(p,parms);
-         //       	CopyShell(p,oldp,parms);
-                        parms->ishell=1;
-        	}
 
 		p->etot += deltaE;
         	parms->acc ++;
@@ -2258,7 +2208,6 @@ static int MoveCluster(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_p
 	else                                // move accepted
 	{
 		UpdateChainRanges(p,oldp,n,m,wfrom,wto);
-		if(parms->shell==1) parms->ishell=1;
 		p->etot += deltaE;
 		parms->acc ++;
 	}
@@ -2388,7 +2337,6 @@ int MoveAVB(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms
 	else
 	{
 		UpdateMonomerRange(p,oldp,0,(p+ip)->nback-1,ip,0);
-		if(parms->shell==1) parms->ishell=1;
 		p->etot += deltaE;
 		parms->acc ++;
 	}
@@ -2545,7 +2493,6 @@ int MoveCBMC(struct s_polymer *p, struct s_polymer *oldp, struct s_mc_parms *par
 	else
 	{
 		UpdateMonomerRange(p,oldp,ra,rb,ip,0);
-		if(parms->shell==1) parms->ishell=1;
 		p->etot += deltaE;
 		parms->acc ++;
 	}

@@ -261,7 +261,7 @@ struct s_mc_parms *send_parms(int iproc, int nprocs, struct s_mc_parms *parms)
 void send_struct(int *nback, int iproc, int nprocs, int *nat, int *ntypes, MPI_Status astatus)
 {
 	int buffer_size, position,i;
-	char buffer[buffer_max];
+	static char buffer[buffer_max];		// (5 MB: not on the stack)
 	buffer_size = 3*sizeof(int);
 	if(buffer_size>buffer_max)
 	{
@@ -294,7 +294,7 @@ void send_struct(int *nback, int iproc, int nprocs, int *nat, int *ntypes, MPI_S
 void send_struct_to_proc(int *nback, int iproc,int jproc, int nprocs, int *nat, int *ntypes, MPI_Status astatus)
 {
         int buffer_size, position;
-        char buffer[buffer_max];
+        static char buffer[buffer_max];		// (5 MB: not on the stack)
         buffer_size = 3*sizeof(int);
         if(buffer_size>buffer_max)
         {
@@ -335,7 +335,7 @@ struct s_polymer *send_pol(int iproc, int nprocs, int nback, MPI_Datatype Backty
 {
 	int i, j, k, l,position,buffer_size;
 
-	char buffer[buffer_max];
+	static char buffer[buffer_max];		// (5 MB: not on the stack)
 	(startp+npol)->nback = nback;
 	buffer_size=(sizeof(struct s_back)*nback);
 
@@ -396,7 +396,7 @@ struct s_polymer *send_pol_to_proc(int iproc,int jproc, int nprocs, int nback, M
 {
         int i, j, k, l,position,buffer_size;
 
-        char buffer[buffer_max];
+        static char buffer[buffer_max];
         buffer[0] = 0;				// nothing is packed if nback=0, and nothing is sent
         (startp+npol)->nback = nback;
         buffer_size=(sizeof(struct s_back)*nback);
@@ -604,7 +604,7 @@ void send_char_array(int length, int iproc, char *m, int source)
 
 int ExchangePol(struct s_polymer *polymer, struct s_polymer *replica, struct s_polymer *oldp, struct s_mc_parms *parms, struct s_potential *u, int iproc, int ntemp, int even, int *ex_count, int *ex_acc, MPI_Datatype Backtype, MPI_Datatype Sidetype, MPI_Datatype Rottype, MPI_Status astatus,unsigned long long istep,FILE *fexchange)
 {
-	int i,j,k,l, position,a=0;
+	int i,j,k, position,a=0;
 	int x[ntemp];
 	double delta,denomT;
 	double E[ntemp];
@@ -718,26 +718,8 @@ int ExchangePol(struct s_polymer *polymer, struct s_polymer *replica, struct s_p
 				}
 
 
-				//rotamers	i -> i+1
-				if(iproc==i)
-				{
-//					position=0;
-					for(j=0; j<nback;++j) for(k=0; k<side_dims[j];++k) for(l=0; l<rot_dims[j]; ++l)
-//					MPI_Pack((((((polymer->back)+j)->side)+k)->rot)+l,1,Rottype,buffer_rot,buffer_rot_size,&position,MPI_COMM_WORLD);
-//					MPI_Send(buffer_rot,position,MPI_PACKED,i+1, 2000000+1000*i, MPI_COMM_WORLD);
-					MPI_Send(((((((polymer+ipolymer)->back)+j)->side)+k)->rot)+l, 1, Rottype, i+1, EX_TAG_ROT_UP, MPI_COMM_WORLD);
-				}
+				// (the rotamers are the same in all the replicas: they are not exchanged)
 
-				if(iproc==i+1)
-				{
-//					MPI_Recv(buffer_rot,buffer_rot_size,MPI_PACKED,i,2000000+1000*i, MPI_COMM_WORLD, &astatus);
-//					position=0;
-					for(j=0; j<nback;++j) for(k=0; k<side_dims[j];++k) for(l=0; l<rot_dims[j]; ++l)
-//						MPI_Unpack(buffer_rot,buffer_rot_size,&position,(((((replica->back)+j)->side)+k)->rot)+l,1,Rottype,MPI_COMM_WORLD);
-						MPI_Recv(((((((replica+ipolymer)->back)+j)->side)+k)->rot)+l, 1, Rottype, i, EX_TAG_ROT_UP, MPI_COMM_WORLD, &astatus);	
-				}
-
-			
 				if(iproc==i+1)
 				{
 					position=0;
@@ -758,31 +740,6 @@ int ExchangePol(struct s_polymer *polymer, struct s_polymer *replica, struct s_p
 					//MPI_Recv((((replica->back)+j)->side)+k, 1, Sidetype, i+1, 3000000+100*i+10*j+k, MPI_COMM_WORLD, &astatus);
 				}
 
-				//rotamers 	i+1 -> i
-				if(iproc==i+1)
-				{
-					/*
- 					position=0;
- 	                                for(j=0; j<nback;++j) for(k=0; k<((polymer->back)+j)->nside;++k) for(l=0; l<rot_dims[j]; ++l)
-                                                MPI_Pack((((((polymer->back)+j)->side)+k)->rot)+l,1,Rottype,buffer_rot,buffer_rot_size,&position,MPI_COMM_WORLD);
-                                        MPI_Send(buffer_rot,position,MPI_PACKED,i, 4000000+1000*i, MPI_COMM_WORLD);
-					*/
-					for(j=0; j<nback;++j) for(k=0; k<(((polymer+ipolymer)->back)+j)->nside;++k) for(l=0; l<(((polymer+ipolymer)->back)+j)->nrot; ++l)
-					MPI_Send(((((((polymer+ipolymer)->back)+j)->side)+k)->rot)+l, 1, Rottype, i, EX_TAG_ROT_DOWN, MPI_COMM_WORLD);
-				}
-		
-				if(iproc==i)
-				{
-					/*
-  					MPI_Recv(buffer_rot,buffer_rot_size,MPI_PACKED,i+1,4000000+1000*i, MPI_COMM_WORLD, &astatus);
-                                        position=0;
-                                        for(j=0; j<nback;++j) for(k=0; k<((replica->back)+j)->nside;++k) for(l=0; l<rot_dims[j]; ++l)
-                                        MPI_Unpack(buffer_rot,buffer_rot_size,&position,(((((replica->back)+j)->side)+k)->rot)+l,1,Rottype,MPI_COMM_WORLD);
-					*/
-					 for(j=0; j<nback;++j) for(k=0; k<(((replica+ipolymer)->back)+j)->nside;++k) for(l=0; l<(((replica+ipolymer)->back)+j)->nrot; ++l)
-						MPI_Recv(((((((replica+ipolymer)->back)+j)->side)+k)->rot)+l, 1, Rottype, i+1, EX_TAG_ROT_DOWN, MPI_COMM_WORLD, &astatus);	
-				}
-		
 				free(buffer_side);
 			}
 			free(buffer_back);		
@@ -814,12 +771,6 @@ int ExchangePol(struct s_polymer *polymer, struct s_polymer *replica, struct s_p
 		polymer->etot = TotalEnergy(polymer,u,parms,parms->npol,1,parms->nosidechains,parms->debug,iproc);
 		oldp->etot=TotalEnergy(oldp,u,parms,parms->npol,1,parms->nosidechains,parms->debug,iproc);
 
-		if (parms->shell==1)
-		{
-			UpdateShell(polymer,parms);
-			CopyShell(polymer,oldp,parms);	
-			parms->ishell=0;
-		}
 	}	
 
 	//free(buffer_back);

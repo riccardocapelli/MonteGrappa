@@ -244,7 +244,7 @@ int MoveHead(struct s_polymer *p, struct s_mc_parms *mc_parms)
 	(((p->back)+0)->pos).z -= c.z;
 
 	// make a random rotation around a random axis
-	dt = 2. * mc_parms->dw_flip * (frand() - 0.5);
+	dt = mc_parms->dw_flip * (frand() - 0.5);			// up to +-dw_flip/2, as the flip
 	it = irand(3);
 
 	((p->back)+0)->pos = RotateVector(((p->back)+0)->pos,dt,it,p->tables);
@@ -277,7 +277,7 @@ int MoveTail(struct s_polymer *p, struct s_mc_parms *mc_parms)
 	(((p->back)+last)->pos).z -= c.z;
 
 	// make a random rotation around a random axis
-	dt = 2. * mc_parms->dw_flip * (frand() - 0.5);
+	dt = mc_parms->dw_flip * (frand() - 0.5);			// up to +-dw_flip/2, as the flip
 	it = irand(3);
 
 	((p->back)+last)->pos = RotateVector(((p->back)+last)->pos,dt,it,p->tables);

@@ -242,6 +242,10 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 	#endif
 	softexit =0;
 	int stop=0;		// softexit as agreed by all ranks
+	int st_ended=0;		// simulated tempering asked to end the run
+	#ifdef STEMPERING
+	st_irun = irun;
+	#endif
 	
 	// print debug info
 	if (parms->debug>0)
@@ -375,7 +379,7 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 	////////////////////
 	// MC LOOP        //
 	////////////////////
-	while (istep<parms->nstep && stop==0)			// a restart from the last step does nothing
+	while (istep<parms->nstep && stop==0 && st_ended==0)			// a restart from the last step does nothing
 	{
 	
 
@@ -605,7 +609,7 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 						{
 							fprintf(stderr,"Reached target temperature (Ttarget=%lf).\nENDING SIMULATION\n",(parms->p)->st_ttarget);
 
-							exit(0);
+							STEnd();
 					
 						}
 
@@ -618,6 +622,7 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 			}
 
 		}
+		if (parms->stempering && STEndRequested()) st_ended = 1;	// leave the loop at the end of this step
 		#endif
 
 
@@ -794,7 +799,7 @@ int Do_MC(struct s_polymer *p, struct s_polymer *fragment, struct s_polymer *rep
 	snprintf(p->title,sizeof(p->title),"final");
 	PrintTrajectory(ftrj,p,parms,pot);
 
-	return 0;
+	return st_ended ? 2 : 0;		// 2: ended by simulated tempering, no further runs
 }
 
 /*****************************************************************************
@@ -853,7 +858,7 @@ int MoveBackboneFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_par
 	}
 	else
 	{
-		dw = 2. * parms->dw_flip * (0.5 - frand());				// angle to flip
+		dw = parms->dw_flip * (0.5 - frand());					// angle to flip, up to +-dw_flip/2 (as all the dw_*)
 		ok = Flip((p+ip),iw,dw);						// make the flip
 		ok *= AddSidechain(p,ra,rb,ip);
 	}
@@ -1882,7 +1887,7 @@ int MoveMultipleFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_par
 
 	// make the move in p
 
-	dw = 2. * parms->dw_mflip * (0.5 - frand());				// angle to flip
+	dw = parms->dw_mflip * (0.5 - frand());					// angle to flip, up to +-dw_mflip/2
 	ok = FlipFragment((p+ip),iw1,iw2,dw);					// make the flip
 
 	if (ok==0)

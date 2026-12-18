@@ -602,7 +602,7 @@ int STempering(double energy, double step, struct st_stuff *p)
 	// adjust temperatures
 	if (p->st_npre==0 || step>(double)p->st_npre)						// skip first steps
 		if (p->st_nm == 2)
-			if ((p->st_count_adj >= p->st_nstep_adj*p->st_ntemp ) && step>0) 	// every nstep_adj*ntemp
+			if (((long long)p->st_count_adj >= (long long)p->st_nstep_adj*p->st_ntemp ) && step>0) 	// every nstep_adj*ntemp
 			{
 				curr_temp = p->st_temp[p->st_itemp];				//save current T
 
@@ -639,7 +639,7 @@ int STempering(double energy, double step, struct st_stuff *p)
 						if (p->st_debug>0) fprintf(stderr,"Reached target temperature (Ttarget=%lf).\nHARVESTING RUN\n",p->st_ttarget);
 									
 						p->st_ttarget_harvest = 1;	
-						p->st_pdbf = fopen(p->st_pdbnf,"w");
+						p->st_pdbf = fopen(p->st_pdbnf,st_irun>0 ? "a" : "w");		// the later runs do not overwrite the harvest of the first
 						if (!p->st_pdbf) FatalError("Cannot open pdbnf file for harvesting");
 					}
 
@@ -649,7 +649,7 @@ int STempering(double energy, double step, struct st_stuff *p)
 		if (p->st_temp[p->st_ntemp-1]<p->st_tstop)
 		{
 			if (p->st_debug>0) fprintf(stderr,"Reached target temperature (Tstop=%lf).\nENDING SIMULATION\n",p->st_tstop);
-			exit(0);
+			STEnd();
 		}
 
 	// advance clocks
@@ -669,6 +669,12 @@ int STempering(double energy, double step, struct st_stuff *p)
  * Change temperature
  * 		returns 1 if change is accepted, 0 if not.
  *************************************************************/
+static int st_end = 0;
+int st_irun = 0;
+
+void STEnd(void) { st_end = 1; }
+int STEndRequested(void) { int e = st_end; st_end = 0; return e; }
+
 int DoSTempering(double energy, struct st_stuff *p)
 {
 	double beta1,beta2,delta;
@@ -680,13 +686,15 @@ int DoSTempering(double energy, struct st_stuff *p)
 	// update statistics
     p->st_counts[p->st_itemp] ++;
 
-    // decide whether to go up or down
-    if (p->st_itemp==0) iw=1;
-    else if (p->st_itemp==p->st_ntemp-1) iw=-1;
-    else
+    // decide whether to go up or down: each with probability 1/2 at every temperature, also at the first and
+    // last ones, where the jump out of the range is rejected (proposing the only possible jump with probability 1
+    // there is not undone by the acceptance: the two ends were visited half as much as their weights say)
+    if (frand()<0.5) iw=1;
+    else iw=-1;
+    if (p->st_itemp+iw < 0 || p->st_itemp+iw > p->st_ntemp-1)
     {
-    	if (frand()<0.5) iw=1;
-    	else iw=-1;
+	if (p->st_debug>1) fprintf(stderr,"mantaining old temperature (T=%lf)\n",p->st_temp[p->st_itemp]);
+	return 0;
     }
 
 	// evaluate jump probablity

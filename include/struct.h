@@ -303,11 +303,11 @@ struct s_mc_parms
 	int npol;		// number of chains
 	unsigned long long nstep;
 	long seed;
-	double dw_flip;		// maximum angle allowed in a flip
-	double dw_pivot;	// maximum angle allowed in a flip
-	double dw_mpivot;	// maximum angle allowed in a flip
-	double dw_lpivot;	// maximum angle allowed in a flip
-	double dw_mflip;	// maximum angle allowed in a multiple flip
+	double dw_flip;		// width (degrees) of the interval of the angle of a flip: up to +-dw/2
+	double dw_pivot;	// ... of a pivot
+	double dw_mpivot;	// ... of each pivot of a multiple pivot
+	double dw_lpivot;	// ... of each pivot of a loose pivot
+	double dw_mflip;	// ... of a multiple flip
 	char fntrj[FNAMEMAX];		// name of trajectory file
 	int trjdcd;		// trajectory format: 0=pdb, 1=dcd (see trajectory.c)
 	int trj_natoms,trj_nframes,trj_cell;	// atoms, frames and unit cell of the dcd trajectory being written

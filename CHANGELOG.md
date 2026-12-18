@@ -17,6 +17,9 @@ faster engine.
 - With OpenMP, recording a frame for the optimization of the potential from several chains lost contacts (the threads added to the same arrays); it is now done by one thread, with the same result as the serial version.
 - Pivot moves in a periodic box could skip pairs whose minimum image changed with the rotation (chains longer than about half the box).
 - H fields: a residue without sidechain atoms (the N of a full-atom backbone, a glycine without CB, every residue of a CA model) took the field of atom type 0 for each of its contacts; it now has none, as the field is that of the type of the first sidechain atom. Runs with H fields differ from before.
+- Neighbour lists (`shell`, `r2shell`, `nshell`) gave wrong energies: the lists were not updated after mpivot, movecom, moverot, the cluster moves, avbmc and cbmc, and a multiple flip moved the atoms beyond their skin, so pairs coming into range were missed. The keywords are now accepted and ignored with a warning: the cell list (`cells`) does the same job exactly. Simulations that used `shell` should be repeated.
+- Simulated tempering, multiple-histogram equations: the free energy of the last temperature added was computed leaving out its samples at the energies that the other temperatures had not visited, and was wrong by the logarithm of their fraction (0.05 with 5% of them); density of states and weights followed. Same fix in `mhistogram`.
+- Simulated tempering: at the first and last temperature the only possible jump was proposed with probability 1 instead of 1/2, without correcting the acceptance: the two ends were visited half as much as their weights say (the sampling at each temperature was canonical, but the adaptive method saw them as badly sampled). The jump out of the ladder is now proposed and rejected.
 
 ### Speed
 
@@ -42,6 +45,7 @@ faster engine.
 - The checkpoint also holds the energy as the moves updated it, the matrix of the potential changed by the optimization in the previous runs and the whole state of simulated tempering; the frames recorded for the optimization are appended at each checkpoint to `checkpoint_op.dat` (`checkpoint_op_proc<rank>.dat` with MPI). The temperature, harvest and chi2.dat files are cut back as the others. A restart is exact also in a later run of an optimization, with simulated tempering and with `op_allreplicas`.
 - A restart from a checkpoint written at the last step of a run did one step more.
 - With MPI, a restart from checkpoints that are not all of the same run and step (a job killed while the ranks were writing them) stops with an error: the replicas used to exchange at different steps and then hang.
+- Simulated tempering: when it ends the simulation (`st_tstop`, `st_ntmax` reached, `nconf` structures harvested) the run is closed as usual (last conformation, summary, files) and the following runs and the optimization are skipped; it called exit() in the middle of a step.
 - kill -USR1 (soft exit) writes a checkpoint at the end of the current step and stops the program.
 
 ### Periodic box
@@ -53,7 +57,7 @@ faster engine.
   boxsize L
   ```
 
-  puts the system in a periodic cubic box of side L (A), with minimum image interactions (boxtype c and s are boxes with walls, as before). L must exceed twice the range of interaction of two residues; shells cannot be used with it. Coordinates are not wrapped into the box.
+  puts the system in a periodic cubic box of side L (A), with minimum image interactions (boxtype c and s are boxes with walls, as before). L must exceed twice the range of interaction of two residues. Coordinates are not wrapped into the box.
 - Any number of chains (the limit was 25).
 
 ### New keywords of the parameter file
@@ -76,12 +80,24 @@ faster engine.
 - `cbmc N`: configurational-bias regrowth of the ends of the chains (Siepmann and Frenkel, Mol. Phys. 75, 59 (1992)), frequency as the other moves: the last n backbone atoms of one end (n random up to nmax_cbmc) are grown again one at a time, with their bond lengths and angles; the dihedral of each one is chosen among ntrial_cbmc random trials with the Boltzmann weight of its backbone pairs and dihedral potential, and the move is accepted with the ratio of the Rosenbluth weights of the new and old conformations, corrected for the rest of the energy. Dihedrals that cannot rotate (move 0) are kept. It rearranges the ends also in compact states, where pivot moves are rejected by overlaps.
   - `nmax_cbmc N`: largest number of backbone atoms regrown (default 6)
   - `ntrial_cbmc N`: trials for each dihedral (default 8)
+- `dw_flip` and `dw_mflip` are the width of the interval of the angle, as `dw_pivot`, `dw_mpivot` and `dw_lpivot`: the rotation is up to +-dw/2 (it was up to +-dw for these two, so the same input now gives half the amplitude; the defaults stay 30)
 - `dtheta` (amplitude of moverot and rotcluster) is in radians, default 1: the manual said degrees
 - `trjformat F`: format of the trajectory: pdb (default) or dcd. The dcd file `<traj>.dcd` is binary, single precision, with the unit cell in a periodic box (read by VMD, MDAnalysis, mdtraj); the names of its atoms are in `<traj>_top.pdb`, the initial structure in the same order. `dcd2pdb traj_top.pdb traj.dcd [first [last [stride]]]` converts it to pdb. A restart continues the dcd file as it does the pdb one.
 - movebias without nmul_local is an error (it did nothing)
 - Moves that change the backbone rebuild all the sidechains built from what they moved: a flip near the end of a chain did not rebuild its last oxygen, whose rotamer refers to the nitrogen two atoms before, and a later move rebuilt it as a hidden, irreversible change. echeck now also checks that every sidechain matches its rotamer. Runs with sidechains differ from before.
 
 Checkpoints of earlier versions cannot be read.
+
+### Input
+
+- A line of the backbone, sidechains or rotamers of the polymer file that cannot be read (e.g. an atom type longer than 4 characters) is an error, and so is a chain whose backbone atoms are not numbered from 0 without gaps: such lines were skipped, leaving an atom in the origin or a crash.
+- An unknown chapter of the potential file (e.g. `[ pair ]`) is an error: its lines were read as those of the previous chapter.
+- Integer keywords of the parameter file refuse values that are not integers (`nstep 1e6` was read as 1) and, for `nstep`, negative ones; keywords can be indented (they were ignored).
+- `[ dihedral_weight ]` without `g_dihbin` and `e_dih` in `[ global ]` is an error (it read outside the table).
+- A line with `[` and no `]` longer than 100 characters overflowed a buffer.
+- The potentials written by the program (`newpot_N.pot`) keep the pairs with energy below 1E-4; with `homopolymeric` they also keep those with zero energy, which would be read back with the homopolymeric one.
+- `iT_bias` (ranks from it on do not use `movebias`) no longer depends on `shell` and has no effect unless it is given: with shells and MPI, `movebias` was switched off on every rank.
+- Simulated tempering: `st_restart` only writes `RESTART_ST` (it also tried to read it when the simulation started, so the first run failed, and wrote past an array); `st_ntmax` cannot exceed 150 and adding temperatures near it no longer writes past the arrays; more than 10001 energy bins are an error (they overflowed the stack); `st_gmethod` is read (it was always 0); a temperature that cannot be added is no longer replaced by a copy of the lowest one; with `nrun` > 1 the later runs continue the temperature and harvest files instead of overwriting them.
 
 ### Output
 

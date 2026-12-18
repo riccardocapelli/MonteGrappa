@@ -84,7 +84,7 @@ followed by its arguments; anything after them (e.g.\ a comment after
 with it, so keywords must begin at the first column; unknown keywords are
 ignored silently, so check the log (each recognized keyword is echoed on
 standard error). \emph{Flag} keywords switch an option on when they appear
-alone and off when followed by \kw{0} (e.g.\ \kw{shell 0}). Polymer and
+alone and off when followed by \kw{0} (e.g.\ \kw{hb 0}). Polymer and
 potential files are divided in chapters introduced by a line
 \kw{[ name ]}.
 
@@ -278,8 +278,7 @@ term (see above) on the dihedral around backbone atom \kw{ia}.
 In a box with walls (\kw{c}: cube of side $L$ centred in the origin;
 \kw{s}: sphere of diameter $L$) backbone atoms cannot leave the box. In a
 periodic box (\kw{p}) pairs interact through the minimum image; $L$ must
-exceed twice the range of interaction of two residues, and shells
-(\kw{shell}) cannot be used.
+exceed twice the range of interaction of two residues.
 
 \paragraph{\texttt{[ hydrogen\_bonds ]}} \texttt{ia d|a ib}: atom \texttt{ia} is a donor
 (\kw{d}) or an acceptor (\kw{a}) and \kw{ib} is the atom bonded to it that
@@ -323,9 +322,7 @@ contacts; a residue without sidechain atoms has none. A potential without this c
 \key{r_contact}{r}{5}{contact distance (\AA) for the H fields}
 \key{hb}{flag}{off}{hydrogen bonds (chapter \kw{[ hydrogen_bonds ]} of the potential)}
 \key{disentangle}{flag}{off}{overlapping atoms are allowed with an energy of $10^4$ per pair (kept as a pair energy), so that a structure with overlaps can relax; for preparing structures, not for production}
-\key{shell}{flag}{off}{use a neighbour list of radius \kw{r2shell}}
-\key{r2shell}{r}{6}{radius (\AA) of the neighbour list (increased if shorter than the interactions)}
-\key{nshell}{n}{10}{steps between updates of the neighbour list}
+\key{shell, r2shell, nshell}{}{--}{neighbour lists of the previous versions: accepted and ignored with a warning (they missed interactions; the cell list, \kw{cells}, replaces them)}
 \key{cells}{1, 0, -1}{-1}{cell list for the energy: always, never, automatic (for large systems)}
 \end{keywords}
 
@@ -334,11 +331,11 @@ contacts; a residue without sidechain atoms has none. A potential without this c
 The value of each move keyword is its frequency: the move is attempted
 every $n$ steps. Moves not listed are not used; at least one is required.
 \begin{keywords}
-\key{flip}{n}{--}{rotate a backbone atom around the axis of its two neighbours, by up to $\pm$\kw{dw_flip}}
+\key{flip}{n}{--}{rotate a backbone atom around the axis of its two neighbours, by up to $\pm$\kw{dw_flip}/2}
 \key{pivot}{n}{--}{rotate one end of a chain around a random backbone bond, by up to $\pm$\kw{dw_pivot}/2}
 \key{mpivot}{n}{--}{\kw{nmul_mpivot} consecutive pivots, by up to $\pm$\kw{dw_mpivot}/2}
 \key{lpivot}{n}{--}{local (loose) pivot: \kw{nmul_lpivot} consecutive pivots by up to $\pm$\kw{dw_lpivot}/2 with the rest of the chain fixed; the squared length of the bond that closes the moved segment may change by up to \kw{r_cloose}$^2$}
-\key{mflip}{n}{--}{flip of a piece of chain up to \kw{nmul_mflip} atoms long, by up to $\pm$\kw{dw_mflip}}
+\key{mflip}{n}{--}{flip of a piece of chain up to \kw{nmul_mflip} atoms long, by up to $\pm$\kw{dw_mflip}/2}
 \key{sidechain}{n}{--}{change the rotamer of a residue}
 \key{movebias}{n}{--}{biased Gaussian local move (Favrin \emph{et al.}) on \kw{nmul_local} atoms, with \kw{bgs_a}, \kw{bgs_b}}
 \key{backrub}{n}{--}{rotate a segment of five backbone atoms around the axis of the C$_\alpha$ at its ends}
@@ -406,7 +403,7 @@ register and mean register, nematic order parameter.
 \key{step_exchange}{n}{10000}{steps between exchanges (at least 2): even pairs at half the interval, odd pairs at its end}
 \key{models}{n}{1}{1: all replicas start from the polymer file; \kw{ntemp}: each from its own file}
 \key{replicas}{}{--}{followed by \kw{ntemp} lines, the polymer file of each rank (with \kw{models ntemp})}
-\key{iT_bias}{n}{--}{with shells, ranks from $n$ on do not use \kw{movebias}}
+\key{iT_bias}{n}{--}{ranks from $n$ on do not use \kw{movebias}}
 \end{keywords}
 Exchanges between ranks $i$ and $i+1$ are accepted with
 $\min\{1,\exp[(1/T_i-1/T_{i+1})(E_i-E_{i+1})]\}$. Each rank has its own
@@ -422,7 +419,7 @@ computed with the multiple-histogram method.
 \key{st_method}{stempering, adaptive}{--}{fixed or adaptive ladder}
 \key{st_ntemp}{n}{1}{number of temperatures}
 \key{st_temperatures}{}{--}{followed by \kw{st_ntemp} lines \kw{T [g]}}
-\key{st_ntmax}{n}{30}{largest number of temperatures}
+\key{st_ntmax}{n}{30}{largest number of temperatures (at most 150); the simulation ends when it is reached}
 \key{st_nstep}{n}{--}{steps between attempts to change temperature}
 \key{st_nsadj}{n}{100000}{steps between adjustments of the ladder}
 \key{st_preamble}{n}{0}{steps before the histograms are collected}
@@ -436,7 +433,7 @@ computed with the multiple-histogram method.
 \key{st_ignoreb, st_deltat, st_gmethod}{}{0, 0, 0}{as \kw{ignoreb} and \kw{deltat} of \kw{mhistogram}; method for the weights}
 \key{st_nfail1, st_nfail2}{n}{0, 20}{tolerated failures of the adjustment}
 \key{st_paranoid}{flag}{off}{stop on warnings}
-\key{st_restart}{n}{-1}{write a restart of the ladder}
+\key{st_restart}{n}{-1}{$\geq 0$: write the ladder (temperatures, weights, density of states) to \kw{RESTART_ST} at each adjustment; it is not read back: restart from the checkpoint}
 \key{st_nprint, st_nprntt, st_printpdb}{n}{1, 500000, 1000}{output intervals}
 \key{st_tfile}{name}{\kw{temperatures.dat}}{temperatures visited}
 \key{st_thefile}{name}{\kw{thermdodyn.dat}}{thermodynamics}

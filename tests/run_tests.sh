@@ -141,13 +141,36 @@ group_errors() {
 	( cd $WORK/err_box && "$MG" three.pol small.pot run.par > /dev/null 2> stderr.log )
 	if [ $? -ne 0 ] && grep -q "periodic box must be larger" $WORK/err_box/stderr.log; then pass "periodic box too small"; else fail "periodic box too small" "not refused"; fi
 
-	mg err_shell three.pol homo_pbc.pot "nchains 3\nnosidechain\nnodihpot\nnoangpot\nTemp 1\nnstep 10\nflip 1\nshell\n"
-	if [ $? -ne 0 ] && grep -q "shells cannot be used" $WORK/err_shell/stderr.log; then pass "shells with periodic box"; else fail "shells with periodic box" "not refused"; fi
+	# the neighbour lists (shell) missed interactions: the keyword is ignored with a warning, the energy stays exact
+	mg shell_ignored polyala.pol polyala.pot "nchains 1\nTemp 2.0\nseed 1\nnstep 3000\necheck\nshell\nflip 1\nmflip 1\ncbmc 2\nnprinttrj 100000\nnprinte 100000\nnprintlog 100000\n"
+	if [ $? -eq 0 ] && grep -q "no longer used" $WORK/shell_ignored/stderr.log && ! grep -q ECHECK $WORK/shell_ignored/stderr.log && sanitizer_ok $WORK/shell_ignored
+	then pass "shell replaced by the cell list"; else fail "shell replaced by the cell list" "energy errors or no warning"; fi
 
 	mkdir -p $WORK/err_ckp; cp $DATA/polyala.pot $WORK/err_ckp/
 	par $WORK/err_ckp/run.par "nchains 1\nTemp 1\nnstep 10\npivot 1\n"
 	( cd $WORK/err_ckp && "$MG" checkpoint polyala.pot run.par > /dev/null 2> stderr.log )
 	if [ $? -ne 0 ] && grep -q "checkpoint" $WORK/err_ckp/stderr.log; then pass "missing checkpoint"; else fail "missing checkpoint" "not refused"; fi
+
+	# wrong lines of the input files must stop the run, not be skipped or misread
+	# inerr <name> <pol> <pot> <par lines> <command editing the files in the run directory> <message expected>
+	inerr() {
+		local d=$WORK/err_in_$(echo "$1" | tr -c 'a-zA-Z0-9\n' _)
+		rm -rf $d; mkdir -p $d; cp $DATA/$2 $DATA/$3 $d/; par $d/run.par "$4"
+		( cd $d && eval "$5" && "$MG" $2 $3 run.par > stdout.log 2> stderr.log )
+		if [ $? -ne 0 ] && grep -q "$6" $d/stderr.log && sanitizer_ok $d; then pass "$1"; else fail "$1" "not refused"; fi
+	}
+	local P1="nchains 1\nTemp 1\nnstep 10\npivot 1\n"
+	inerr "atom type of 5 characters" ca.pol ca.pot "${P1}nosidechain\n" "awk '\$1==3 && \$3==\"CA\" {\$3=\"CALPH\"} {print}' ca.pol > x && mv x ca.pol" "Cannot read this line"
+	inerr "missing backbone atom" polyala.pol polyala.pot "$P1" "awk '!(\$1==3 && \$2==5 && \$3==\"N\")' polyala.pol > x && mv x polyala.pol" "without gaps"
+	inerr "unknown chapter of the potential" polyala.pol polyala.pot "$P1" "sed 's/^\[ pairs \]/[ pair ]/' polyala.pot > x && mv x polyala.pot" "Unknown chapter"
+	inerr "nstep in exponential form" polyala.pol polyala.pot "nchains 1\nTemp 1\nnstep 1e6\npivot 1\n" true "needs a non-negative integer"
+	inerr "tabled dihedrals without g_dihbin" polyala.pol polyala.pot "$P1" "printf '\n[ dihedral_weight ]\n1 0.5 0.5 0\n' >> polyala.pot" "g_dihbin"
+
+	# a long line with an open bracket is not a keyword (it overflowed the buffer), and keywords may be indented
+	mg in_ok polyala.pol polyala.pot "  nchains 1\n\tTemp 1\n nstep 10\npivot 1\n"
+	printf '\n[ comments ]\nmade_with_[%0150d\n' 0 >> $WORK/in_ok/polyala.pot
+	( cd $WORK/in_ok && "$MG" polyala.pol polyala.pot run.par > stdout.log 2> stderr.log )
+	if [ $? -eq 0 ] && sanitizer_ok $WORK/in_ok && grep -q "^Final" $WORK/in_ok/stderr.log; then pass "long bracket line and indented keywords"; else fail "long bracket line and indented keywords" "run failed"; fi
 }
 
 ######################################################################
@@ -693,6 +716,24 @@ group_stempering() {
 	restart_full_case st_optim "$MGST" dna.pol dna.pot dna.op "nchains 1\nnrun 2\nTemp 1.5\nnstep 3000000\nnprinttrj 100000\nnprinte 100000\nnprintlog 1000000\nflip 1\npivot 10\nnosidechain\nnodihpot\nnoangpot\nop_minim sample\nop_file dna.op\nop_deltat 20000\nop_itermax 300\nop_step 0.1\nop_T 1.5\nseed 42\nncheckpoint 2500000\nst_nsadj 150000\n${st}5.0\nst_ttarget 1.5\nst_printpdb 20000\n" "1, step 2500000"
 	if [ -s $WORK/rstf_st_optim/checkpoint_op.dat ]; then pass "stempering frames of the optimization in the checkpoint"
 	else fail "stempering frames of the optimization in the checkpoint" "no frame saved"; fi
+
+	# chains without interactions (E=0) and equal weights: every temperature must be visited equally
+	# (the first and last one were visited half as much as the others)
+	local d=$WORK/st_occ
+	rm -rf $d; mkdir -p $d; cp $DATA/three.pol $DATA/free_pbc.pot $d/
+	par $d/run.par "nchains 3\nnosidechain\nnodihpot\nnoangpot\nTemp 1.0\nseed 3\nnstep 400000\nflip 1\nmovecom 5\nnprinttrj 100000000\nnprinte 100000\nnprintlog 100000000\nstempering\nst_method stempering\nst_nstep 10\nst_nprint 10\nst_emin -10\nst_emax 10\nst_ebin 0.5\nst_ntemp 4\nst_temperatures\n2.0 0\n1.5 0\n1.2 0\n1.0 0\n"
+	( cd $d && "$MGST" three.pol free_pbc.pot run.par > stdout.log 2> stderr.log )
+	if [ $? -eq 0 ] && sanitizer_ok $d && awk '!/^#/ { n[$2]++; t++ } END { k=0; for (x in n) { k++; if (n[x]/t < 0.22 || n[x]/t > 0.28) bad=1 } exit (k!=4 || bad) }' $d/temperatures.dat
+	then pass "stempering visits equal-weight temperatures equally"
+	else fail "stempering visits equal-weight temperatures equally" "$(awk '!/^#/ { n[$2]++; t++ } END { for (x in n) printf "%s:%.3f ",x,n[x]/t }' $d/temperatures.dat 2>&1)"; fi
+
+	# st_tstop ends the simulation closing the run (last conformation, summary) and skipping the following ones
+	d=$WORK/st_stop
+	rm -rf $d; mkdir -p $d; cp $DATA/random_polymer.pol $DATA/random_polymer.pot $d/
+	par $d/run.par "nchains 1\nnrun 2\nnstep 3000000\nnprinttrj 200000\nnprinte 100000\nnprintlog 1000000\nflip 1\npivot 10\nseed 42\nnosidechain\nnodihpot\nnoangpot\nTemp 1.0\nst_nsadj 200000\n${st}2.0\nst_tstop 1.2\n"
+	( cd $d && "$MGST" random_polymer.pol random_polymer.pot run.par > stdout.log 2> stderr.log )
+	if [ $? -eq 0 ] && sanitizer_ok $d && [ -s $d/last_run0.pol ] && [ ! -e $d/energy_run1.ene ] && grep -q "^Final" $d/stderr.log && grep -q "ended the simulation in run 0" $d/stderr.log
+	then pass "st_tstop closes the run"; else fail "st_tstop closes the run" "see $d"; fi
 }
 
 ######################################################################

@@ -35,6 +35,7 @@
  *      Author: guido
  */
 #include "montegrappa.h"
+#include <errno.h>
 	
 /*****************************************************************************
  Standard error function which stops the execution
@@ -110,8 +111,22 @@ void ScanPolymerSizes(char *fname, int npol, int *nbackmax, int *nsidemax, int *
  Read polymer structure from file
  	 returns the number of atoms read
  ********************************************************************/
+// a line of data of a chapter starts with a number: if it cannot be read, it must not be skipped silently
+static void BadLine(const char *aux, const char *what)
+{
+	const char *c = aux;
+
+	while (*c==' ' || *c=='\t') c++;
+	if ((*c>='0' && *c<='9') || *c=='-' || *c=='+')
+	{
+		fprintf(stderr,"Cannot read this line of the %s:\n%s\n",what,aux);
+		Error("Wrong line in input file (a name longer than 4 characters, or a missing column?)");
+	}
+}
+
 void ReadPolymer(char *fname, struct s_polymer *p, FILE *flog, int npol, int debug, int *iamax, int *itypemax)
 {
+	int *nread;				// backbone atoms read in each chain
 	int iback=0,iab,irot,iar,b1,b2,b3,iat,iaa,ia,ch,ichmax=-1,move,rr=0,itype;
 	int readback=0,readside=0,readrot=0,nat_back=0;//wback[NATOMMAX];//cback[NATOMMAX];
 	double ang,dih,r,x,y,z;
@@ -130,6 +145,8 @@ void ReadPolymer(char *fname, struct s_polymer *p, FILE *flog, int npol, int deb
 	*iamax = -1;
 	*itypemax = -1;
 	for (ch=0;ch<npol;++ch) (p+ch)->nback = 0;
+	nread = (int *) calloc(npol,sizeof(int));
+	if (!nread) Error("Cannot allocate in ReadPolymer");
 
 	while(fgets(aux,500,fp)!=NULL)
     	{
@@ -172,9 +189,11 @@ void ReadPolymer(char *fname, struct s_polymer *p, FILE *flog, int npol, int deb
 	    		 if ( ia > *iamax ) *iamax = ia;						// maximum atom-id overall
 	    		 if ( itype > *itypemax ) *itypemax = itype;				// maximum atom-type overall
 
-	    		 (p+ch)->nback =iback+1;
+	    		 if (iback+1 > (p+ch)->nback) (p+ch)->nback = iback+1;
+	    		 nread[ch] ++;
 	    		 nat_back ++;
 	    	 }
+	    	 else BadLine(aux,"backbone in the polymer file");
 	     }
 
 	     // Read rotamer information
@@ -205,6 +224,7 @@ void ReadPolymer(char *fname, struct s_polymer *p, FILE *flog, int npol, int deb
 	    		 if ( iar+1 > (((p+ch)->back)+iab)->nside ) (((p+ch)->back)+iab)->nside = iar+1;		// set number of atoms in the sidechain
 	    		 rr++;
 	    	 }
+	    	 else BadLine(aux,"rotamers in the polymer file");
 	     }
 
 	     // Read sidechain information based on atom number (by default rotamer is in rotameric state 0)
@@ -218,8 +238,18 @@ void ReadPolymer(char *fname, struct s_polymer *p, FILE *flog, int npol, int deb
 	    		 if (irot < 0 || irot >= NROTMAX) Error("Rotamer index out of range (NROTMAX too small?)");
 	    		 (((p+ch)->back)+iab)->irot = irot;
 	    	 }
+	    	 else BadLine(aux,"sidechains in the polymer file");
 	     }
     }
+
+	// every backbone atom from 0 to the last one must have been read, once
+	for (ch=0;ch<npol;++ch)
+		if (nread[ch] != (p+ch)->nback)
+		{
+			fprintf(stderr,"Chain %d: %d backbone atoms read, but their indices go up to %d\n",ch,nread[ch],(p+ch)->nback-1);
+			Error("The backbone atoms of a chain must be numbered from 0 without gaps or repetitions");
+		}
+	free(nread);
 
 	// check number of chains
 	if (ichmax+1 != npol) Error("Number of chains contained in polymer file is different from that indicated in parameter file");
@@ -283,7 +313,7 @@ int FindKeyword(char *string, char *keyword)
 		   c = string[i];
 		   if (c=='[') key=1;
 		   if (c==']') key=0;
-		   if (key==1 && c!=' ' && c!='[')
+		   if (key==1 && c!=' ' && c!='[' && k<99)			// keyword has 100 characters
 		   {
 			   keyword[k] = c;
 			   ++k;
@@ -428,7 +458,6 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 	#ifdef STEMPERING
 	int r;
 	double input_temp[NTEMPMAX],input_g[NTEMPMAX],dumb;
-	char aux_gm[1000];
 	x->p = (struct st_stuff *) calloc(1,sizeof(struct st_stuff));
 
 	strcpy((x->p)->st_nftout,"temperatures.dat");
@@ -556,6 +585,7 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 	x->hb=0;
 	#ifdef ACTIVE_MPI
 	x->nstep_exchange = 10000;
+	x->iT_bias = NREPMAX;			// no rank switches movebias off (it was 0: all of them did, with shells)
 	#endif
 	x->nreplicas=1;
 //ASTEMPERING	
@@ -565,6 +595,11 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 
 	while(fgets(aux,1000,fp)!=NULL)
 	{
+		// keywords are matched at the beginning of the line: drop the blanks before them
+		{
+			size_t nb = strspn(aux," \t");
+			if (nb) memmove(aux,aux+nb,strlen(aux+nb)+1);
+		}
 		ReadParD(aux,"nconf",&(x->nconf));
 
 		ReadParD(aux,"nchains",&(x->npol));
@@ -776,7 +811,7 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
         if (!strncmp(aux,"st_deltat",9))
                 if ( !sscanf(aux,"st_deltat %lf",&(x->p)->st_deltat) ) FatalError("Cannot read deltat in inputfile");
         if (!strncmp(aux,"st_gmethod",10))
-                if ( !sscanf(aux,"st_gmethod %499s",aux_gm) ) FatalError("Cannot read gmethod in inputfile");
+                if ( sscanf(aux,"st_gmethod %d",&(x->p)->st_gmethod)!=1 || (x->p)->st_gmethod<0 || (x->p)->st_gmethod>1 ) FatalError("st_gmethod must be 0 (free energy) or 1 (average energy)");
         if (!strncmp(aux,"st_pdbnf",8))
                 if ( !sscanf(aux,"st_pdbnf %499s",(x->p)->st_pdbnf) ) FatalError("Cannot read pdbnf in inputfile");
 
@@ -870,6 +905,14 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 	if(x->stempering) Error("Please compile with version=STEMPERING if you want to enable simulated tempering!!!\n");	
 	#endif
 	
+	// the neighbour lists (shells) missed the pairs that came into range between their updates, after the moves
+	// that did not mark what they moved, or when a move went beyond their skin: the cell list does the same job exactly
+	if (x->shell)
+	{
+		fprintf(stderr,"WARNING: the neighbour lists (shell, r2shell, nshell) are no longer used: the cell list (keyword cells) replaces them\n");
+		x->shell = 0;
+	}
+
 	// check compulsory data
 	if (x->npol<1) Error("no chain defined in parameter file");
 	chk=-1;
@@ -899,13 +942,8 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 
 	#ifdef STEMPERING
 	if (x->stempering){
-	//restart
-	if ((x->p)->st_restart > -1)
-                {
-                        Restart(x->p);
-                        if ((x->p)->st_debug>0) fprintf(stderr,"Start the simulation...\n\n");
-                   //     return x->p;
-                }
+	// (st_restart only writes RESTART_ST, as the manual says: it also read it here, failing at the first run and
+	//  overwriting the temperatures at the following ones; a simulation is restarted from the checkpoint)
 
         if ((x->p)->st_debug>0)
         {
@@ -980,6 +1018,7 @@ struct s_mc_parms *ReadMcParms(char *fname, int restart)
 
         if (NHISTOMAX>NTEMPMAX) FatalError("NHISTOMAX should be smaller than NTEMPMAX");
         if ((x->p)->st_ntempmax>NTEMPMAX) FatalError("ntmax should be smaller than NTEMPMAX");
+        if ((x->p)->st_ntempmax>NHISTOMAX) FatalError("st_ntmax cannot exceed 150 (NHISTOMAX)");
         if ((x->p)->st_ntemp>(x->p)->st_ntempmax) FatalError("ntemp should be smaller than ntmax");
 
         // Initialize common stuff (a restart continues the file, cut back to the checkpoint by Do_MC)
@@ -1087,7 +1126,7 @@ void ResetStStuff(struct s_mc_parms *x,char *fname){
 	
 	int i,r;
         double input_temp[NTEMPMAX],input_g[NTEMPMAX],dumb;
-        char aux[500],aux_gm[500];
+        char aux[500];
 	FILE *fp;
         x->p = (struct st_stuff *) calloc(1,sizeof(struct st_stuff));
 	
@@ -1275,7 +1314,7 @@ void ResetStStuff(struct s_mc_parms *x,char *fname){
         if (!strncmp(aux,"st_deltat",9))
                 if ( !sscanf(aux,"st_deltat %lf",&(x->p)->st_deltat) ) FatalError("Cannot read deltat in inputfile");
         if (!strncmp(aux,"st_gmethod",10))
-                if ( !sscanf(aux,"st_gmethod %499s",aux_gm) ) FatalError("Cannot read gmethod in inputfile");
+                if ( sscanf(aux,"st_gmethod %d",&(x->p)->st_gmethod)!=1 || (x->p)->st_gmethod<0 || (x->p)->st_gmethod>1 ) FatalError("st_gmethod must be 0 (free energy) or 1 (average energy)");
         if (!strncmp(aux,"st_pdbnf",8))
                 if ( !sscanf(aux,"st_pdbnf %499s",(x->p)->st_pdbnf) ) FatalError("Cannot read pdbnf in inputfile");
 
@@ -1287,13 +1326,8 @@ void ResetStStuff(struct s_mc_parms *x,char *fname){
 	}
 
 	if (x->stempering){
-	//restart
-	if ((x->p)->st_restart > -1)
-                {
-                        Restart(x->p);
-                        if ((x->p)->st_debug>0) fprintf(stderr,"Start the simulation...\n\n");
-                   //     return x->p;
-                }
+	// (st_restart only writes RESTART_ST, as the manual says: it also read it here, failing at the first run and
+	//  overwriting the temperatures at the following ones; a simulation is restarted from the checkpoint)
 
         if ((x->p)->st_debug>0)
         {
@@ -1368,12 +1402,12 @@ void ResetStStuff(struct s_mc_parms *x,char *fname){
 
         if (NHISTOMAX>NTEMPMAX) FatalError("NHISTOMAX should be smaller than NTEMPMAX");
         if ((x->p)->st_ntempmax>NTEMPMAX) FatalError("ntmax should be smaller than NTEMPMAX");
+        if ((x->p)->st_ntempmax>NHISTOMAX) FatalError("st_ntmax cannot exceed 150 (NHISTOMAX)");
         if ((x->p)->st_ntemp>(x->p)->st_ntempmax) FatalError("ntemp should be smaller than ntmax");
 
         // Initialize common stuff
-        (x->p)->st_ftout = fopen((x->p)->st_nftout,"w");
+        (x->p)->st_ftout = fopen((x->p)->st_nftout,"a");			// the runs after the first continue the file
         if ((x->p)->st_ftout==NULL) FatalError("Error opening 'tfile' for writing");
-        fprintf((x->p)->st_ftout,"# STEP\tTEMP\tNTEMP\n");
         (x->p)->st_f = NULL;
         (x->p)->st_nbin = (int) (((x->p)->st_emax-(x->p)->st_emin)/(x->p)->st_ebin) + 1;
         
@@ -1463,15 +1497,33 @@ void ResetStStuff(struct s_mc_parms *x,char *fname){
 /********************************************************************
  Parse input file to obtain parameters (D=decimal, F=double, S=string, N=standalone)
  ********************************************************************/
+// integer value after the keyword: nothing but blanks may follow it ("1e6" would be read as 1)
+static long long ParInteger(char *s, const char *key, int nonneg)
+{
+	char *c = s, *end;
+	long long v;
+
+	while (*c && *c!=' ' && *c!='\t' && *c!='\n' && *c!='\r') c++;		// skip the keyword
+	errno = 0;
+	v = strtoll(c,&end,10);
+	if (end==c || errno || (*end && *end!=' ' && *end!='\t' && *end!='\n' && *end!='\r') || (nonneg && v<0))
+	{
+		fprintf(stderr,"ERROR: %s needs %s integer (not in exponential or decimal form) in parameter file:\n%s\n",key,nonneg ? "a non-negative" : "an",s);
+		exit(1);
+	}
+	return v;
+}
+
 void ReadParD(char *s, const char *key, int *par)
 {
-	int l,r;
+	int l;
 
 	l = strlen(key);
 	if (!strncmp(s,key,l))
 	{
-		r = sscanf(s,"%*s %d",par);
-		if (r<1) { fprintf(stderr,"ERROR: Cannot read %s in parameter file (r=%d)\n",key,r); exit(1); }
+		long long v = ParInteger(s,key,0);
+		if (v > 2147483647LL || v < -2147483647LL) { fprintf(stderr,"ERROR: %s too large in parameter file\n",key); exit(1); }
+		*par = (int) v;
 		fprintf(stderr,"- %s  \t\t%d\n",key,*par);
 	}
 
@@ -1479,13 +1531,12 @@ void ReadParD(char *s, const char *key, int *par)
 
 void ReadParLLU(char *s, const char *key, unsigned long long *par)
 {
-	int l,r;
+	int l;
 
 	l = strlen(key);
 	if (!strncmp(s,key,l))
 	{
-		r = sscanf(s,"%*s %llu",par);
-		if (r<1) { fprintf(stderr,"ERROR: Cannot read %s in parameter file (r=%d)\n",key,r); exit(1); }
+		*par = (unsigned long long) ParInteger(s,key,1);
 		fprintf(stderr,"- %s  \t\t%llu\n",key,*par);
 	}
 
@@ -1494,13 +1545,12 @@ void ReadParLLU(char *s, const char *key, unsigned long long *par)
 
 void ReadParL(char *s, const char *key, long *par)
 {
-	int l,r;
+	int l;
 
 	l = strlen(key);
 	if (!strncmp(s,key,l))
 	{
-		r = sscanf(s,"%*s %ld",par);
-		if (r<1) { fprintf(stderr,"ERROR: Cannot read %s in parameter file (r=%d)\n",key,r); exit(1); }
+		*par = (long) ParInteger(s,key,0);
 		fprintf(stderr,"- %s \t\t%ld\n",key,*par);
 	}
 
@@ -1654,6 +1704,25 @@ int ReadPotential(char *fname, struct s_potential *u, struct s_mc_parms *parms, 
 			{
 				fprintf(stderr,"WARNING: you defined nohfields in par file, but pot file contains h_fields potential (ignoring latter)\n");
 				chapt=0;
+			}
+		}
+
+		// a chapter that is not one of the above would be read as lines of the previous one
+		{
+			static const char *known[] = {"pairs","global","angles","dihedrals","comments","dihedral_table","dihedral_weight",
+							"hydrogen_bonds","Ramachandran_Dihedrals","Alfa/Beta_propensity","hfields",NULL};
+			const char *c = aux;
+			int q,found=0;
+
+			while (*c==' ' || *c=='\t') c++;
+			if (*c=='[' && FindKeyword(aux,keyword)==1)
+			{
+				for (q=0;known[q];++q) if (!strcmp(keyword,known[q])) found = 1;
+				if (!found && chapt!=5)				// (anything can be among the comments)
+				{
+					fprintf(stderr,"Unknown chapter [ %s ] in the potential file\n",keyword);
+					Error("Unknown chapter in the potential file");
+				}
 			}
 		}
 	 
@@ -1917,6 +1986,11 @@ int ReadPotential(char *fname, struct s_potential *u, struct s_mc_parms *parms, 
 	}
 	fclose(fp);
 
+	// tabled dihedrals: the bin of the table and its energy scale must be given
+	if (u->dih_tabled && !(u->g_dihbin > 0)) Error("[ dihedral_weight ] needs a positive g_dihbin in [ global ]");
+	if (u->dih_tabled && 360./u->g_dihbin > (double)(NDIHFMAX-1)) Error("g_dihbin too small (NDIHFMAX bins)");
+	if (u->dih_tabled && u->g_dihe == -1.) Error("[ dihedral_weight ] needs e_dih in [ global ]");
+
 	// box: c=cubic and s=spherical walls (boxsize stored as half side/radius), p=periodic cube of side lbox
 	if (u->boxtype!='n' && u->boxtype!='c' && u->boxtype!='s' && u->boxtype!='p') Error("boxtype must be c, s or p");
 	if (u->boxtype!='n' && u->boxsize<=0) Error("boxsize must be defined for a box");
@@ -2161,7 +2235,8 @@ void PrintPotential(struct s_potential *u, char *eoutfile, int nat, int ntypes, 
 	for (i=0;i<ntypes;++i)
 		for (j=i;j<ntypes;++j)
 			if (u->e[i][j]<-EPSILON || u->e[i][j]>EPSILON || 	// also pairs with only their own hard core
-				(u->r0_2[i][j]>0 && fabs(u->r0_2[i][j]-u->g_r0hard*u->g_r0hard)>EPSILON))
+				(u->r0_2[i][j]>0 && fabs(u->r0_2[i][j]-u->g_r0hard*u->g_r0hard)>EPSILON) ||
+				(u->r_2[i][j]>0 && (u->g_rhomo>0 || u->e[i][j]!=0)))	// zero wells too with homopolymeric, which would give them its energy
 			{
 				fprintf(fout,"%3d\t%3d\t\t%lf\t%lf\t%lf\n",i,j,u->e[i][j],sqrt(u->r_2[i][j]),sqrt(u->r0_2[i][j]));
 			}

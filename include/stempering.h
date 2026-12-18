@@ -160,6 +160,11 @@
 // stempering.c
 void FreeStempering(struct st_stuff *x);
 int STempering(double energy, double step, struct st_stuff *p);
+// end of the run asked by simulated tempering (ntmax or st_tstop reached, harvest complete): Do_MC leaves its loop
+// at the end of the step and the run is closed as usual, instead of an exit() that lost the final files
+void STEnd(void);
+int STEndRequested(void);
+extern int st_irun;		// current run (set by Do_MC): the files of the later runs continue those of the first
 int DoSTempering(double energy, struct st_stuff *p);
 int OrderTemperatures(int ntemp, double *temp, double *g, double *prob_up,
 		double *prob_down, double **h, int nbin, int debug, int *counts);

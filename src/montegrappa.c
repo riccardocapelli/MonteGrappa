@@ -359,7 +359,6 @@ int main(int argc, char *argv[])
 	}
 
 	SetPairCutoff(u,ntypes);
-	if (u->boxtype=='p' && parms->shell) Error("shells cannot be used with a periodic box (the cell list does the same job)");
 	if (parms->movetype[13]!=-1 && (u->boxtype!='p' || 2*parms->avb_rin >= u->lbox)) Error("avbmc needs a periodic box of side larger than 2*avb_rin");
 	if (parms->hb && my_rank==0 && CheckHBReferences(startp,u,parms->npol,nat))
 		fprintf(stderr,"WARNING: the energy of these hydrogen bonds is not updated when only the reference atom moves\n");
@@ -562,24 +561,8 @@ int main(int argc, char *argv[])
 		fprintf(stderr,"\n");
 
 		#ifdef ACTIVE_MPI
-		if(parms->shell==1)
-		{
-			MPI_Barrier(MPI_COMM_WORLD);
-			//fprintf(stderr,"rank %d\tnshell=%d\n",my_rank,parms->nshell);
-			//SET LOCAL MOVE LIMIT ACCORDING TO iT_bias
-			MPI_Barrier(MPI_COMM_WORLD);
-
-			if(parms->movetype[7]>0)
-			if(my_rank>=parms->iT_bias)
-			{
-				parms->movetype[7]=0;
-			}
-
-			//fprintf(stderr,"rank %d\tbgs frequency= %d\n",my_rank,parms->movetype[7]);
-			MPI_Barrier(MPI_COMM_WORLD);
-		
-		}
-
+		// iT_bias: the ranks from it on do not use the local move (movebias)
+		if (parms->movetype[7]>0 && my_rank>=parms->iT_bias) parms->movetype[7] = -1;
 		#endif
 	
 		// MAKE MONTE CARLO
@@ -589,7 +572,7 @@ int main(int argc, char *argv[])
 		stopped = Do_MC(polymer,fragment,replica,startp,u,parms,ftrj,fe,oldp,fproc,irun,&ckp,0);
 		#endif
 		ckp.restart = 0;						// the following runs start normally
-		if (stopped)							// soft exit: the checkpoint has the state, nothing else is done
+		if (stopped==1)							// soft exit: the checkpoint has the state, nothing else is done
 		{
 			fclose(ftrj);
 			if (strcmp(parms->fne,"")) fclose(fe);
@@ -602,7 +585,7 @@ int main(int argc, char *argv[])
 		CheckOverlaps(polymer,u,parms,parms->npol,parms->nosidechains,1,fproc);
 		fprintf(fproc,"Final: Etot=%lf\tEtot(true)=%lf\n",polymer->etot,TotalEnergy(polymer,u,parms,parms->npol,0,parms->nosidechains,parms->debug,my_rank));
 		#ifdef OPTIMIZEPOT
-		if (strcmp(parms->op_minim,"none"))
+		if (strcmp(parms->op_minim,"none") && stopped!=2)		// (not after a run ended by simulated tempering)
 		{
 			#ifdef ACTIVE_MPI
             			
@@ -668,6 +651,12 @@ int main(int argc, char *argv[])
         FreeStempering((parms->p));
         else free(parms->p);
 
+		if (stopped==2)							// ended by simulated tempering: no further runs
+		{
+			parms->p = NULL;
+			fprintf(stderr,"Simulated tempering ended the simulation in run %d\n",irun);
+			break;
+		}
 		if(irun<((parms->nrun)-1))
 			ResetStStuff(parms,argv[3]);
 		#endif
@@ -693,10 +682,7 @@ int main(int argc, char *argv[])
 	FreeDoubleMatrix(ematold,ntypes);
 	FreePotential(u,ntypes,parms->noangpot,parms->nodihpot,parms->hb);
      	
-	if( parms->movetype[7]!=-1)
-	{
-	  FreeFragment(fragment,parms);
-	}
+	FreeFragment(fragment,parms);			// (does nothing if it was not allocated)
 
 	if(my_rank==0 && strcmp(parms->op_minim,"none"))	
 	FreeOptInput(parms->op_input);	

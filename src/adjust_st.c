@@ -80,14 +80,12 @@ int AdjustSTempering(struct st_stuff *p, double step)
 	}
 
 	// if activated, do not remove replicas if lowest temperature is below the threshold
-	if (p->st_tonlyadd>0)
-		if (p->st_temp[p->st_ntemp-1]<p->st_tonlyadd)
-		{
-			p->st_removet = 0;
-		}
+	// (decided at each adjustment, without changing st_removet: the checkpoint does not keep it)
+	int removet = p->st_removet;
+	if (p->st_tonlyadd>0 && p->st_temp[p->st_ntemp-1]<p->st_tonlyadd) removet = 0;
 
 	if (p->st_debug>0) fprintf(stderr,"\nADJUSTING %d TEMPERATURES (step=%.0lf, iter=%d)\n",p->st_ntemp,step,p->st_iter);
-	if (p->st_debug>0 && p->st_removet>0) fprintf(stderr,"(trying to reduce the number of temperatures)\n");
+	if (p->st_debug>0 && removet>0) fprintf(stderr,"(trying to reduce the number of temperatures)\n");
 
 	// Check if all temperatures are sampled. If not, redo simulation
 	if (p->st_iter>0)
@@ -219,21 +217,22 @@ int AdjustSTempering(struct st_stuff *p, double step)
 	}
 
 	// check if ntmax is reached, then end
-	if (p->st_ntemp == p->st_ntempmax-1)
+	if (p->st_ntemp >= p->st_ntempmax-1)
 	{
 		fprintf(stderr,"ntmax reached\n");
 		fprintf(stderr,"ENDING THE SIMULATION\n\n\n");
-		exit(0);
+		STEnd();
+		return 0;
 	}
 
 	OptimalWeights(p->st_ntemp,p->st_temp,p->st_g,p->st_emin,p->st_ebin,p->st_nbin,p->st_current_lg,p->st_debug,p->st_binok,p->st_gmethod);
 
 	// adjust temperatures from 1 to ntemp-1, calculating optimal weights
-	if (p->st_removet>0)
+	if (removet>0)
 	{
 		if (p->st_ntemp>3)
 			p->st_ntemp = ReduceTemperatures(p->st_ntemp,p->st_temp,p->st_g,p->st_emin,p->st_ebin,p->st_nbin,p->st_debug,p->st_current_lg,
-					p->st_pthresh,p->st_ntempmax,p->st_removet,p->st_boltzp,p->st_binok,p->st_gmethod);
+					p->st_pthresh,p->st_ntempmax,removet,p->st_boltzp,p->st_binok,p->st_gmethod);
 
 		if (p->st_ntemp==0) return 0;
 	}
@@ -686,13 +685,12 @@ int AddNewTemperature2(int ntemp, double *temp, double *g, double *lg, double em
 
 		if (it == NTBIN-1 && p1+p2<p_new+p_new)			// if the first is already below p_new
 		{
-			if (paranoid == 1 || debug>0){
+			if (paranoid == 1 || debug>0)
 				fprintf(stderr,"In adding new temperature, the smallest annealing (T=%lf) already gives \n probabilities log(p)=%lf+%lf below the threshold %lf.\n",
 						t,p1,p2,p_new);
-						return ntemp;
-						}
 			if (paranoid == 1)
 				FatalError("Cannot add new temperature");
+			return ntemp;					// no temperature added (it did so only with st_debug, and added a copy of the lowest one without)
 		}
 
 		if (p1+p2<p_new+p_new)						// if the probability decreases below the threshold
@@ -1074,16 +1072,17 @@ int CheckHistogramsAdjust3(int *counts, double *temp, double *g, int *ntemp, int
 
 		for (i=0;i<nholes;++i)
 		{
+			if (*ntemp >= ntmax)				// no room for another temperature
+			{
+				fprintf(stderr,"It cannot add more temperatures because ntmax is reached (ntemp=%d)\n.ENDING SIMULATION\n",*ntemp);
+				STEnd();
+				break;
+			}
 			temp[*ntemp] = (temp[hole[i]-1] + temp[hole[i]])/2.;
 
 			g[*ntemp] = ExtrapolateLinear(temp[*ntemp],temp[hole[i]-1],g[hole[i]-1],temp[hole[i]],g[hole[i]]);
 
 			(*ntemp) ++;
-			if (*ntemp>ntmax)
-			{
-				fprintf(stderr,"It cannot add more temperatures because ntmax is reached (ntemp=%d)\n.ENDING SIMULATION\n",*ntemp);
-				exit(0);
-			}
 			if (debug>0) fprintf(stderr,"Adding new temperature %lf (g=%lf)\n",temp[(*ntemp)-1],g[(*ntemp)-1]);
 		}
 
@@ -1175,16 +1174,17 @@ int CheckHistogramsAdjust(int *counts, double *temp, double *g, double *reliable
 
 		for (i=0;i<nholes;++i)
 		{
-				temp[*ntemp] = (temp[hole[i]-1] + temp[hole[i]])/2.;
+				if (*ntemp >= ntmax)				// no room for another temperature
+			{
+				fprintf(stderr,"It cannot add more temperatures because ntmax is reached (ntemp=%d)\n.ENDING SIMULATION\n",*ntemp);
+				STEnd();
+				break;
+			}
+			temp[*ntemp] = (temp[hole[i]-1] + temp[hole[i]])/2.;
 				g[*ntemp] = CalculateG(reliable_lg, emin, ebin, nbin, temp[*ntemp], KB, binok, gmethod) -
 						CalculateG(reliable_lg, emin, ebin, nbin, temp[0], KB, binok, gmethod);
 				(*ntemp) ++;
 
-				if (*ntemp>ntmax)
-				{
-					fprintf(stderr,"It cannot add more temperatures because ntmax is reached (ntemp=%d)\n.ENDING SIMULATION\n",*ntemp);
-					exit(0);
-				}
 				if (debug>0) fprintf(stderr,"Adding new temperature %lf (g=%lf)\n",temp[(*ntemp)-1],g[(*ntemp)-1]);
 		}
 
@@ -1227,7 +1227,7 @@ void ManageRestart(struct st_stuff *p, double step)
 	// write the current data on the 0-th element of the stack
 	((p->st_st_restart)+0)->step = step;
 	((p->st_st_restart)+0)->ntemp = p->st_nreliable_t;
-	for (j=0;j<NTEMPMAX;++j)
+	for (j=0;j<p->st_ntempmax;++j)			// (the size of reliable_t and reliable_g)
 	{
 		(((p->st_st_restart)+0)->temp)[j] = p->st_reliable_t[j];
 		(((p->st_st_restart)+0)->g)[j] = p->st_reliable_g[j];

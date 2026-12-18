@@ -58,6 +58,8 @@ double *MHistogram(double **h, double *t, int ntemp, int nbin, double emin, doub
     int i,ie,n,j,chk,r,useit[NTEMPMAX];
     FILE *fh;
 
+    if (nbin > NEBINMAX) FatalError("Too many energy bins (NEBINMAX): use a larger bin or a narrower range of energies");
+    if (ntemp > NTEMPMAX) FatalError("Too many temperatures (NTEMPMAX)");
     if (debug>0) fprintf(stderr,"Performing MHistogram\n");
     if (debug>1) fprintf(stderr," ntemp =\t%d\n nbin =\t%d\n emin =\t%lf\n ebin =\t%lf kb=%lf\n",ntemp,nbin,emin,ebin,kb);
     if (debug>1) fprintf(stderr," EPSILON=%e MHE_RESIDUAL=%e MHE_RESIDUAL2=%e NITERHIS=%d\n",EPSILON,MHE_RESIDUAL,MHE_RESIDUAL2,NITERHIS);
@@ -148,6 +150,12 @@ double *MHistogram(double **h, double *t, int ntemp, int nbin, double emin, doub
 
 			f[i] = -log(z) - fmax;
 			if (debug>2) fprintf(stderr," Initial guess: f[%d]=%lf (fmax=%lf)\n",i,f[i],fmax);
+
+			// the equations of the first i+1 temperatures are solved on all the energies they visited: with those of
+			// the first i only (set by DensityOfStates above), the samples of the i-th at the energies that the others did
+			// not reach were left out of its normalization, and its f was wrong by the logarithm of their fraction
+			for (ie=0;ie<nbin;++ie)
+				if (h[i][ie]>0.) binok[ie] = 1;
 
 			// Solve the equation up to i-th temperature
 			r = SolveEquations(h,t,f,emin,ebin,i+1,nbin,debug,kb,paranoid,useit,binok);
@@ -284,8 +292,7 @@ void DensityOfStates(double **h, double *t, double *f, double emin, double ebin,
 	if (chk==0)
 	{
 		for (i=0;i<ntemp;++i)
-			if (binok[ie]==1)
-				for (ie=0;ie<nbin;++ie) fprintf(stderr,"it=%d\tie=%d\th=%lf\n",i,ie,h[i][ie]);
+				for (ie=0;ie<nbin;++ie) if (binok[ie]==1) fprintf(stderr,"it=%d\tie=%d\th=%lf\n",i,ie,h[i][ie]);
 		fprintf(stderr,"All histograms empty in DensityofStates\n\n");
 		exit(1);
 	}

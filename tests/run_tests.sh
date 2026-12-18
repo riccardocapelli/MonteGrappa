@@ -386,6 +386,53 @@ group_tools() {
 		printf "pdbfile two.pdb\nbackbone_atoms 1 CA\nnosidechain\natomtypes go\nimin 4\npotential go\nr_hardcore 3.0\nr_native 6\ngo-energy -1.0\ndebug 1\npolfile m.pol\npotfile m.pot\n" > $d/g.in
 		( cd $d && $GRAPPINO g.in > g.log 2>&1 )
 		if grep -q "in 2 chains" $d/g.log && sanitizer_ok_log $d/g.log; then pass "grappino TER splits chains"; else fail "grappino TER splits chains" "$(grep -m1 'chains' $d/g.log)"; fi
+
+		# sidescratch on a pdb with a truncated sidechain (MET 59 of 1YPC): the missing atoms come from the library
+		# (it stopped), and the O of the pdb stays on C (it was lost)
+		d=$WORK/grappino_scratch_missing; mkdir -p $d; cp $ROOT/tutorial/tutorial_1/1YPC.pdb $d/
+		printf "pdbfile 1YPC.pdb\nrotamers\nrotfile $ROOT/lib/rotamers.lib\nsidescratch\natomtypes go\nbackbone_atoms 3 N CA C\nimin 3\npotential go\nr_hardcore 1.0\nr_native 3.0\ngo-energy -1\npolfile h.pol\npotfile h.pot\n" > $d/g.in
+		( cd $d && $GRAPPINO g.in > g.log 2>&1 )
+		if [ $? -eq 0 ] && grep -q "3 sidechain atoms missing in the pdb" $d/g.log && [ "$(grep -c ' O ' $d/h.pol)" = 64 ] && sanitizer_ok_log $d/g.log
+		then pass "grappino sidescratch: missing atoms, O kept"; else fail "grappino sidescratch: missing atoms, O kept" "see $d"; fi
+		# the library rotamers of this protein do not fit: the overlaps are reported, the same that montegrappa finds
+		if grep -q "WARNING: 2 pairs of atoms of the structure are within their hard core" $d/g.log
+		then pass "grappino reports the overlaps of the structure"; else fail "grappino reports the overlaps of the structure" "see $d/g.log"; fi
+
+		# hydrogens of the pdb kept as atoms (TYR has 16 atoms on CA: NSIDEMAX was 15); not with the rotamer library
+		d=$WORK/grappino_hydrogens; mkdir -p $d; cp $DATA/ttr_protofilament.pdb $d/
+		printf "pdbfile ttr_protofilament.pdb\nhydrogens\natomtypes go_homo\nbackbone_atoms 3 N CA C\nimin 4\nr_hardcore 1.0\nr_native 3.0\npotential go\ngo-energy -0.2\npolfile ttr.pol\npotfile ttr.pot\n" > $d/g.in
+		( cd $d && $GRAPPINO g.in > g.log 2>&1 )
+		par $d/run.par "nchains 16\nseed 1\nnstep 300\nTemp 0.5\nflip 2\npivot 1\necheck\nnprinttrj 1000\nnprinte 100\nnprintlog 1000\n"
+		( cd $d && "$MG" ttr.pol ttr.pot run.par > o.log 2> e.log )
+		if [ $? -eq 0 ] && grep -q "Read 2752 atoms" $d/g.log && grep -q "^Final" $d/e.log && ! grep -q ECHECK $d/e.log
+		then pass "grappino hydrogens"; else fail "grappino hydrogens" "see $d"; fi
+		printf "rotamers\nrotfile $ROOT/lib/rotamers.lib\n" >> $d/g.in
+		( cd $d && $GRAPPINO g.in > g2.log 2>&1 )
+		if [ $? -ne 0 ] && grep -q "hydrogens cannot be used with rotamers" $d/g2.log; then pass "grappino refuses hydrogens with rotamers"; else fail "grappino refuses hydrogens with rotamers" "see $d/g2.log"; fi
+
+		# with imin 0 the native pairs are those that the simulation evaluates (not within a residue, not bonded):
+		# the energy of the native structure is minus their number
+		d=$WORK/grappino_imin0; mkdir -p $d; cp $ROOT/tutorial/tutorial_3/hairpin.pdb $d/
+		printf "pdbfile hairpin.pdb\natomtypes go\nbackbone_atoms 3 N CA C\nimin 0\npotential go\nr_hardcore 0.5\nr_native 3.0\ngo-energy -1\npolfile h.pol\npotfile h.pot\n" > $d/h.in
+		( cd $d && $GRAPPINO h.in > g.log 2>&1 )
+		par $d/run.par "nchains 1\nseed 3\nnstep 1\nTemp 1.0\nflip 1000\nnprinttrj 100000\nnprinte 1\nnprintlog 100000\n"
+		( cd $d && "$MG" h.pol h.pot run.par > o.log 2> e.log )
+		np=$(awk '/pairs/{f=1;next} /^\[/{f=0} f&&NF>=4' $d/h.pot | wc -l | tr -d ' ')
+		if [ "$np" -gt 0 ] && grep -q "Polymer energy=-$np.000000" $d/e.log; then pass "grappino imin 0: native pairs as in the simulation"; else fail "grappino imin 0: native pairs as in the simulation" "$np pairs, $(grep -m1 'Polymer energy' $d/e.log)"; fi
+
+		# negative residue numbers with the rotamer library (they indexed an array): same potential as with positive ones
+		d=$WORK/grappino_negative; mkdir -p $d/a $d/b; cp $ROOT/tutorial/tutorial_3/hairpin.pdb $d/a/
+		awk '/^ATOM/{ printf "%s%4d%s\n", substr($0,1,22), substr($0,23,4)-45, substr($0,27); next } {print}' $d/a/hairpin.pdb > $d/b/hairpin.pdb
+		printf "pdbfile hairpin.pdb\nrotamers\nrotfile $ROOT/lib/rotamers.lib\npdb_rot\natomtypes $ROOT/lib/atomtypes.1.lib\nbackbone_atoms 3 N CA C\nimin 3\npotential go\nr_hardcore 1.0\nr_native 3.0\ngo-energy -1.5\npolfile h.pol\npotfile h.pot\n" > $d/a/h.in; cp $d/a/h.in $d/b/
+		( cd $d/a && $GRAPPINO h.in > g.log 2>&1 ); ( cd $d/b && $GRAPPINO h.in > g.log 2>&1 )
+		if [ $? -eq 0 ] && [ -s $d/b/h.pot ] && cmp -s $d/a/h.pot $d/b/h.pot && sanitizer_ok_log $d/b/g.log; then pass "grappino negative residue numbers"; else fail "grappino negative residue numbers" "see $d"; fi
+
+		# missing residues and HETATM in a chain are reported
+		d=$WORK/grappino_gaps; mkdir -p $d
+		awk '/^ATOM/ && substr($0,23,4)+0==47 {next} /^ATOM/ && substr($0,23,4)+0==50 {sub(/^ATOM  /,"HETATM")} {print}' $ROOT/tutorial/tutorial_3/hairpin.pdb > $d/hairpin.pdb
+		printf "pdbfile hairpin.pdb\natomtypes go\nbackbone_atoms 3 N CA C\nimin 3\npotential go\nr_hardcore 0.5\nr_native 3.0\ngo-energy -1\npolfile h.pol\npotfile h.pot\n" > $d/h.in
+		( cd $d && $GRAPPINO h.in > g.log 2>&1 )
+		if grep -q "WARNING: 2 breaks in the numbering" $d/g.log && grep -q "HETATM atoms (not water) are not read" $d/g.log; then pass "grappino warns of missing residues and HETATM"; else fail "grappino warns of missing residues and HETATM" "see $d/g.log"; fi
 	fi
 	if [ -x $ROOT/bin/mhistogram ]; then
 		# the order of the files in the input must not matter (the temperatures were given to the wrong histograms
@@ -395,6 +442,25 @@ group_tools() {
 		printf "outfile results.dat\nntemp 8\nfiles\nenergy_cut3.ene 1.0 2\nenergy_cut0.ene 0.4 2\nenergy_cut6.ene 1.6 2\nenergy_cut1.ene 0.6 2\nenergy_cut7.ene 1.8 2\nenergy_cut4.ene 1.2 2\nenergy_cut2.ene 0.8 2\nenergy_cut5.ene 1.4 2\nnohisto\ntmin 0.4\ntbin 0.014\nntbin 100\n" > $d/b/m.in
 		( cd $d/a && $ROOT/bin/mhistogram m.in > log 2>&1 ); ( cd $d/b && $ROOT/bin/mhistogram m.in > log 2>&1 )
 		if [ -s $d/a/results.dat ] && same_numbers $d/a/results.dat $d/b/results.dat; then pass "mhistogram: order of the files"; else fail "mhistogram: order of the files" "results differ (see $d)"; fi
+
+		# file names beginning with a digit (the name of the next file was read as the second column), no tmin
+		# (the first line was at T=0, all nan), threshold on the normalized histogram (it was on the counts)
+		d=$WORK/mhisto2; mkdir -p $d; for i in 0 1 2 3; do cp $ROOT/tutorial/tutorial_3/results/energy_cut$i.ene $d/${i}cut.ene; done
+		printf "outfile r.dat\nntemp 4\nfiles\n0cut.ene 0.4 2\n1cut.ene 0.6 2\n2cut.ene 0.8 2\n3cut.ene 1.0 2\nnohisto\nthreshold 0.001\ntbin 0.2\nntbin 6\n" > $d/m.in
+		( cd $d && $ROOT/bin/mhistogram m.in > log 2>&1 )
+		if [ $? -eq 0 ] && [ "$(grep -vc '^#' $d/r.dat)" = 5 ] && ! grep -qi nan $d/r.dat && awk '!/^#/{ if ($1<=0) bad=1 } END{ exit bad }' $d/r.dat
+		then pass "mhistogram: file names, default tmin, threshold"; else fail "mhistogram: file names, default tmin, threshold" "see $d"; fi
+		sed 's/threshold 0.001/threshold 1000/' $d/m.in > $d/bad.in
+		( cd $d && $ROOT/bin/mhistogram bad.in > bad.log 2>&1 )
+		if [ $? -ne 0 ] && grep -q "threshold is a probability" $d/bad.log; then pass "mhistogram: threshold must be a probability"; else fail "mhistogram: threshold must be a probability" "see $d/bad.log"; fi
+
+		# the built-in test with a bin other than 1 (the energies were written with ebin and the histograms made with 1):
+		# the averages from the density of states are the exact ones that the test prints
+		d=$WORK/mhisto_test; mkdir -p $d
+		printf "ntemp 4\nebin 0.5\nfiles\nx0 8 1 2\nx1 12 1 2\nx2 18 1 2\nx3 30 1 2\ntest\noutfile out.dat\ntmin 6\ntbin 6\nntbin 5\n" > $d/m.in
+		( cd $d && $ROOT/bin/mhistogram m.in > exact.dat 2> log )
+		if [ $? -eq 0 ] && awk 'NR==FNR { if ($1+0>0) ex[$1+0]=$2; next } !/^#/ && (($1+0) in ex) { n++; x=$2-ex[$1+0]; if (x<0) x=-x; if (x>1e-3) bad=1 } END{ exit (bad || n!=3) }' $d/exact.dat $d/out.dat
+		then pass "mhistogram: test mode with ebin"; else fail "mhistogram: test mode with ebin" "see $d"; fi
 	else
 		echo "  SKIP  mhistogram not built"
 	fi

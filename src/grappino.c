@@ -56,6 +56,7 @@ int main(int argc, char *argv[])
 		nrot_kinds = ReadRotamers(p->rotfile,rotamers,p->debug);
 	}
 	else if (p->sidescratch && !p->nosidechain) Error("sidescratch needs rotamers and rotfile");
+	if (p->rotamers && p->hydrogens && !p->nosidechain) Error("hydrogens cannot be used with rotamers: the library has no hydrogens");
 
 	
 
@@ -159,6 +160,14 @@ int main(int argc, char *argv[])
 		ReadPropensity(p->ab_propensityfile,u);
 	}
 	
+	// a structure with atoms within their hard cores cannot start a simulation (e.g. library rotamers that do not fit)
+	i = CountOverlaps(polymer,nchain,u,p->nosidechain);
+	if (i>0)
+	{
+		fprintf(stderr,"WARNING: %d pairs of atoms of the structure are within their hard core: montegrappa cannot start from it\n",i);
+		fprintf(stderr,"         (lower r_hardcore%s)\n",(p->rotamers && !p->pdb_rot) ? ", or keep the sidechains of the pdb with pdb_rot" : "");
+	}
+
 	// Print output files
 	// H fields
 	if (p->h_fields)
@@ -166,7 +175,7 @@ int main(int argc, char *argv[])
 		fprintf(stderr,"Opening h_fields file %s...\n",p->h_fieldsfile);
 		fflush(stderr);
 		// Read and rescale the hfields file
-		ReadHFields(p->h_fieldsfile,p->maxcontfile,u,polymer,nchain,p->hfs_alpha,stdev);
+		ReadHFields(p->h_fieldsfile,p->maxcontfile,u,polymer,nchain,p->hfs_alpha,stdev,ntypes);
 		// Print the potential file
 		PrintPotential(u,p->eoutfile,nat,ntypes,0,0,p->hb_backbone,0);
 		}

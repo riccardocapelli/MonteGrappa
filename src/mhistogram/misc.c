@@ -149,16 +149,21 @@ void OrderTemperatures(struct histo_s *h, struct param_s *p, int *n)
 void Threshold(struct histo_s *h, struct param_s *p)
 {
    int i,j;
-   double z=0.;
+   double z=0.,norm;
 
    for (i=0;i<p->ntemp;i++)
    {
 	   z = 0.;
 
+	   // the threshold is on the normalized probability (the counts were compared with it as they were)
+	   norm = 0.;
+	   for (j=0;j<(h+i)->nbin;j++) norm += ((h+i)->histo)[j];
+	   if (norm<EPSILON) norm = 1.;
+
 	   // put to zero bins below threshold
 	   for (j=0;j<(h+i)->nbin;j++)
 	   {
-		   if ( ((h+i)->histo)[j] < p->thresh  ) ((h+i)->histo)[j] =0;
+		   if ( ((h+i)->histo)[j] / norm < p->thresh  ) ((h+i)->histo)[j] =0;
 		   else z += ((h+i)->histo)[j];
 	   }
 

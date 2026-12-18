@@ -200,10 +200,11 @@ void Test(struct param_s *p)
 	double h,e,em,z;
 	char nfile[20];
 	FILE *fout;
-	double ebin=1.;
+	double ebin = (p->ebin>0) ? p->ebin : 1.;		// (the energies were written with p->ebin and the histogram calculated with 1)
 	double media=0.;
 	double sigma=20.;
 
+	p->nohisto = 0;									// the test writes histograms
 	printf("Average energies of the test:\n\tT\t<E>\n");
 
 	for (it=0;it<p->ntemp;it++)
@@ -216,7 +217,7 @@ void Test(struct param_s *p)
 			// use as test the random energy model with some parameters....
 			e = ebin * ie;
 			h = exp(-(e-media)*(e-media)/(2.*sigma*sigma)) * exp(-e / p->temp[it]);
-			fprintf(fout,"%lf\t%lf\n",p->ebin * ie,h);
+			fprintf(fout,"%lf\t%lf\n",e,h);
 
 			em += e*h;
 			z += h;

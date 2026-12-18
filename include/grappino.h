@@ -178,7 +178,7 @@ void CreateTopology(struct atom_s *a, int n, int **top, double thresh, int debug
 void FindSidechain(struct atom_s *a, int natoms, int ipol, int iback, int w, int **top, struct s_polymer *p, struct s_parms *parms,
 		int b1, int b2, int b3);
 double Dist(struct vector a, struct vector b);
-int CreateSidechainFromPDB(struct atom_s *a, int nchains, int na, struct s_polymer *polymer, struct s_parms *parms, int iamax);
+int CreateSidechainFromPDB(struct atom_s *a, int nchains, int na, struct s_polymer *polymer, struct s_parms *parms, int iamax, int skipca);
 int CreateBackboneFromPDB(struct atom_s *a, int nchains, int na, struct s_polymer *polymer, struct s_parms *parms, int *ib);
 int Pdb2Polymer(struct atom_s *a, int nchains, int na, struct s_polymer *polymer, struct s_parms *parms, struct rot_input_s *rotamers, int nrot_kinds);
 double DumbRMSD2(struct vector *a, struct vector *b, int n);
@@ -190,6 +190,7 @@ int SetBackboneHBonds(struct s_polymer *p, int nchains, struct s_potential *u);
 
 // energy.c
 double **ContactMap(struct s_parms *parms, struct s_polymer *p, int nchains, int nat, int debug);
+int CountOverlaps(struct s_polymer *p, int nchains, struct s_potential *u, int nosidechain);
 void Go_Pairs(struct s_parms *parms, struct s_polymer *p, double **e, double **r, double **r0, int nchains, int natoms, double **cm);
 int File_Pairs(char *fname, double **e, double **r2, double **r02, int ntypes);
 int Tabled_Dihedrals(char *fname, double e, struct s_polymer *p, int nchains, struct s_potential *u);
@@ -218,5 +219,5 @@ int Rot2Polymer(int nrot_kinds, int nchains, struct s_polymer *p, struct rot_inp
 
 //io.c
 void ReadPropensity(char *fname, struct s_potential *u);
-void ReadHFields(char *fname, char *contstat, struct s_potential *u, struct s_polymer *p, int nchain, double hfs_alpha, double stdev);
+void ReadHFields(char *fname, char *contstat, struct s_potential *u, struct s_polymer *p, int nchain, double hfs_alpha, double stdev, int ntypes);
 void PrintPotential(struct s_potential *u, char *eoutfile, int nat, int ntypes, int noangpot, int nodihpot, int hb, int nohfields);

@@ -364,7 +364,7 @@ void SubstituteDefaultCB(struct s_polymer *p, int nc)
  ***********************************************************************/
 int Rot2Polymer(int nrot_kinds, int nchains, struct s_polymer *p, struct rot_input_s *r, struct s_parms *parms)
 {
-	int i,j,ic,N[NATOMMAX],C[NATOMMAX],CA[NATOMMAX],nat=0;
+	int i,j,ic,nN,nC,nCA,nat=0;
 	int k,rot_kind,irot,iaa,b1,b2,b3,m,iar,keeppdb=0;
 
 	fprintf(stderr,"\nAdd rotamers from rotamers library...\n");
@@ -384,16 +384,16 @@ int Rot2Polymer(int nrot_kinds, int nchains, struct s_polymer *p, struct rot_inp
 				if (parms->debug>1) fprintf(stderr,"Back=%3d\taa=%s\t",i,(((p+ic)->back)+i)->aa);
 				// find which amino acid (i.e. which element of rotamer structure)
 				iaa = (((p+ic)->back)+i)->iaa;
-				if (iaa < 0 || iaa >= NATOMMAX) Error("Residue number out of range in Rot2Polymer");
 
-				// main backbone atoms of this residue in this chain (chains may number their residues alike)
-				N[iaa] = C[iaa] = CA[iaa] = -1;
+				// main backbone atoms of this residue in this chain (chains may number their residues alike;
+				// they were kept in arrays indexed by the residue number, which can be negative)
+				nN = nC = nCA = -1;
 				for (k=0;k<(p+ic)->nback;++k)
 					if ((((p+ic)->back)+k)->iaa == iaa)
 					{
-						if (!strcmp( (((p+ic)->back)+k)->type,"N") ) N[iaa] = (((p+ic)->back)+k)->ia;
-						if (!strcmp( (((p+ic)->back)+k)->type,"C") ) C[iaa] = (((p+ic)->back)+k)->ia;
-						if (!strcmp( (((p+ic)->back)+k)->type,"CA") ) CA[iaa] = (((p+ic)->back)+k)->ia;
+						if (!strcmp( (((p+ic)->back)+k)->type,"N") ) nN = (((p+ic)->back)+k)->ia;
+						if (!strcmp( (((p+ic)->back)+k)->type,"C") ) nC = (((p+ic)->back)+k)->ia;
+						if (!strcmp( (((p+ic)->back)+k)->type,"CA") ) nCA = (((p+ic)->back)+k)->ia;
 					}
 
 				rot_kind=-1;
@@ -435,8 +435,8 @@ int Rot2Polymer(int nrot_kinds, int nchains, struct s_polymer *p, struct rot_inp
 									iar = m;														// iar is the correct element of rotamer array
 							if (iar == -1)
 							{
-								fprintf(stderr,"WARNING: cannot find atom %s of amino acid %s in rotamer library\n",(((((p+ic)->back)+i)->side)+j)->type,(((p+ic)->back)+i)->aa);
-								exit(1);
+								fprintf(stderr,"Atom %s of amino acid %s (residue %d) is not in the rotamer library\n",(((((p+ic)->back)+i)->side)+j)->type,(((p+ic)->back)+i)->aa,iaa);
+								Error("An atom of the pdb is not in the rotamer library (hydrogens cannot be used with rotamers)");
 							}
 
 							((((((((p+ic)->back)+i)->side)+j)->rot)+irot+keeppdb)->ang).ang = (*(((r+rot_kind)->atom)+irot)+iar)->ang;
@@ -447,9 +447,9 @@ int Rot2Polymer(int nrot_kinds, int nchains, struct s_polymer *p, struct rot_inp
 									(*(((r+rot_kind)->atom)+irot+keeppdb)+iar)->dih,(*(((r+rot_kind)->atom)+irot+keeppdb)+iar)->r);
 
 							b1 = -1;					// find b1
-							if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A1 , "N") ) b1 = N[iaa];
-							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A1 , "CA") ) b1 =CA[iaa];
-							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A1 , "C") ) b1 =C[iaa];
+							if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A1 , "N") ) b1 = nN;
+							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A1 , "CA") ) b1 =nCA;
+							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A1 , "C") ) b1 =nC;
 							else
 								for (m=0;m<(((p+ic)->back)+i)->nside;++m)							// over atoms of the sidechain
 									if (!strcmp( (*(((r+rot_kind)->atom)+irot)+iar)->A1, (((((p+ic)->back)+i)->side)+m)->type ))
@@ -458,9 +458,9 @@ int Rot2Polymer(int nrot_kinds, int nchains, struct s_polymer *p, struct rot_inp
 							if (parms->debug>1) fprintf(stderr,"\t\tA1=%s b1=%d\n",(*(((r+rot_kind)->atom)+irot)+iar)->A1,b1);
 
 							b2 = -1;					// find b2
-							if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A2 , "N") ) b2 = N[iaa];
-							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A2 , "CA") ) b2 = CA[iaa];
-							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A2 , "C") ) b2 = C[iaa];
+							if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A2 , "N") ) b2 = nN;
+							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A2 , "CA") ) b2 = nCA;
+							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A2 , "C") ) b2 = nC;
 							else
 								for (m=0;m<(((p+ic)->back)+i)->nside;++m)							// over atoms of the sidechain
 									if (!strcmp( (*(((r+rot_kind)->atom)+irot)+iar)->A2, (((((p+ic)->back)+i)->side)+m)->type ))
@@ -470,9 +470,9 @@ int Rot2Polymer(int nrot_kinds, int nchains, struct s_polymer *p, struct rot_inp
 
 
 							b3 = -1;					// find b3
-							if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A3 , "N") ) b3 = N[iaa];
-							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A3 , "CA") ) b3 = CA[iaa];
-							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A3 , "C") ) b3 = C[iaa];
+							if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A3 , "N") ) b3 = nN;
+							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A3 , "CA") ) b3 = nCA;
+							else if ( !strcmp((*(((r+rot_kind)->atom)+irot)+iar)->A3 , "C") ) b3 = nC;
 							else
 								for (m=0;m<(((p+ic)->back)+i)->nside;++m)							// over atoms of the sidechain
 									if (!strcmp( (*(((r+rot_kind)->atom)+irot)+iar)->A3, (((((p+ic)->back)+i)->side)+m)->type ))

@@ -49,7 +49,7 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
   //int firstaa=-1;
   char aux[1000],aux2[15];
   char atom[5],aa[4],chainname,oldchainname;
-  int ter=0;
+  int ter=0,nhet=0,ngap=0,ishyd;
   int iatom=0,iaa,iaa0=-1;
   double px,py,pz;
   FILE *fp;
@@ -73,7 +73,8 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
       if (iatom>0) { fprintf(stderr,"Only the first model of the pdb is read\n"); break; }
       continue;
     }
-    if (!strncmp(aux,"TER",3)) { ter = 1; continue; }		// the next atom starts a new chain, also with the same letter
+    if (!strncmp(aux,"TER",3)) { ter = 1; continue; }
+    if (!strncmp(aux,"HETATM",6) && strncmp(aux+17,"HOH",3)) nhet ++;	// not read: e.g. modified residues leave a hole in the chain		// the next atom starts a new chain, also with the same letter
     if (!strncmp(aux,"ATOM",4)){
       if (strlen(aux)<54) Error("ATOM line of the pdb too short");
       ok=1;
@@ -98,9 +99,12 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
 	  }
 	  if (aux[26]!=' ') Error("The pdb has residues with insertion codes (column 27): renumber its residues");
       // remove hydrogens if requested
-	  if (hydrogens==0 && atom[0]=='H') ok=0;
+	  // (by name, also of the kind 1HB, or by the element in columns 77-78)
+	  ishyd = ( atom[0]=='H' || ( atom[0]>='0' && atom[0]<='9' && atom[1]=='H' ) );
+	  if (strlen(aux)>=78 && aux[76]==' ' && aux[77]=='H') ishyd = 1;
+	  if (hydrogens==0 && ishyd) ok=0;
         for(i=0;i<parms->n_back_a;++i)
-		  if (!strcmp(atom,parms->back_a[i])) (*nbackmax) ++;
+		  if (ok && !strcmp(atom,parms->back_a[i])) (*nbackmax) ++;
         
         // Copy amino acid name
       k=0;
@@ -173,6 +177,13 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
 		  iaa0=-1;
 	    }
       (x+iatom)->chain = *nchain;
+	  // residues missing in the chain: it is built as continuous anyway
+	  if (ok && iatom>0 && (x+iatom-1)->chain == *nchain && ( iaa > (x+iatom-1)->iaa + 1 || iaa < (x+iatom-1)->iaa ))
+	  {
+		  if (ngap<10) fprintf(stderr,"WARNING: in chain %d residue %d follows residue %d: the chain is built as if they were bonded\n",
+				  *nchain,iaa,(x+iatom-1)->iaa);
+		  ngap ++;
+	  }
 	  oldchainname = chainname;
 	  ter = 0;
 
@@ -189,6 +200,9 @@ int ReadPDB(struct atom_s *x, char *pdbfile, int hydrogens, int *nchain, int *nb
    if (*nchain > NPOLMAX) Error("Too many chains in pdb file (NPOLMAX)");
 
    fprintf(stderr,"Read %d atoms in %d chains (nbackmax=%d)\n",iatom,*nchain,*nbackmax);
+   if (iatom==0) Error("No ATOM read from the pdb");
+   if (ngap>0) fprintf(stderr,"WARNING: %d breaks in the numbering of the residues (missing residues? put a TER to split the chain)\n",ngap);
+   if (nhet>0) fprintf(stderr,"WARNING: %d HETATM atoms (not water) are not read: if they are residues of the chain, turn them into ATOM\n",nhet);
 
    return iatom;
 }
@@ -360,12 +374,13 @@ int Pdb2Polymer(struct atom_s *a, int nchains, int na, struct s_polymer *polymer
 		if (parms->sidescratch)
 		{
 			iamax = Rot2PolymerScratch(nrot_kinds,nchains,polymer,rotamers,parms,iamax);
+			CreateSidechainFromPDB(a,nchains,na,polymer,parms,iamax,1);	// the atoms on the other backbone atoms (e.g. the O on C) are those of the pdb: they were lost
 			SetRotamersSimilarToPDB(nchains,polymer,a,na);
 		}
 		// create sidechain from pdb
 		else 	
 		{
-			iamax = CreateSidechainFromPDB(a,nchains,na,polymer,parms,iamax);
+			iamax = CreateSidechainFromPDB(a,nchains,na,polymer,parms,iamax,0);
 			if (parms->rotamers) Rot2Polymer(nrot_kinds,nchains,polymer,rotamers,parms);
 			if (!parms->pdb_rot) SetRotamersSimilarToPDB(nchains,polymer,a,na);
 		}
@@ -431,7 +446,7 @@ int CreateBackboneFromPDB(struct atom_s *a, int nchains, int na, struct s_polyme
 /****************************************************************************
  Generate sidechain from the atoms of the PDB (fills rotamer 0)
  *****************************************************************************/
-int CreateSidechainFromPDB(struct atom_s *a, int nchains, int na, struct s_polymer *polymer, struct s_parms *parms, int iamax)
+int CreateSidechainFromPDB(struct atom_s *a, int nchains, int na, struct s_polymer *polymer, struct s_parms *parms, int iamax, int skipca)
 {
 	int **top,i,ic,ib;
 
@@ -447,6 +462,7 @@ int CreateSidechainFromPDB(struct atom_s *a, int nchains, int na, struct s_polym
 		for(i=0;i<(polymer+ic)->nback;++i)
 		{
 			if (parms->debug>1) fprintf(stderr,"\tside of chain=%d back=%d atom=%d\n",ic,i,(((polymer+ic)->back)+i)->ia);
+			if (skipca && !strcmp((((polymer+ic)->back)+i)->type,"CA")) continue;		// built from the rotamer library
 
 			if (i>0 && i<ib-1)  	// the reference system for the first sidechain (usually CB) is (i+1),(i-1),i
 				FindSidechain(a,na,ic,i,(((polymer+ic)->back)+i)->ia,top,polymer,parms,(((polymer+ic)->back)+i+1)->ia,
@@ -465,7 +481,7 @@ int CreateSidechainFromPDB(struct atom_s *a, int nchains, int na, struct s_polym
 
 	free(top);
 
-	return na;
+	return (skipca ? iamax : na);
 }
 
 int IsBackbone(char *atom, struct s_parms *p)
@@ -562,7 +578,11 @@ void FindSidechain(struct atom_s *a, int natoms, int ipol, int iback, int w, int
 										((((((((p+ipol)->back)+iback)->side)+ (((p+ipol)->back)+iback)->nside )->rot)+0)->ang).r);
 
 						(((p+ipol)->back)+iback)->nside ++;
-						if ( (((p+ipol)->back)+iback)->nside >= NSIDEMAX ) Error("NSIDEMAX too small");
+						if ( (((p+ipol)->back)+iback)->nside >= NSIDEMAX )
+						{
+							fprintf(stderr,"chain %d residue %d %s: more than %d atoms on backbone atom %s\n",ipol,(a+w)->iaa,(a+w)->aa,NSIDEMAX-1,(((p+ipol)->back)+iback)->type);
+							Error("NSIDEMAX too small (wrong backbone_atoms or tthresh?)");
+						}
 						(((p+ipol)->back)+iback)->nrot = 1;
 
 						// find its neighbours
@@ -586,8 +606,8 @@ double Dist(struct vector a, struct vector b)
  *****************************************************************************/
 void SetRotamersSimilarToPDB(int nc, struct s_polymer *p, struct atom_s *a, int napdb)
 {
-	int ic,i,ir=0,irotmin,iaa,is,ipdb,found;	
-	struct vector pdb[ROT_ATMAX],cpol[ROT_ATMAX];
+	int ic,i,ir=0,irotmin,iaa,is,ipdb,found,nfound,nmiss=0,map[NSIDEMAX];
+	struct vector pdb[NSIDEMAX],cpol[NSIDEMAX];
 	double rmsd2min=99999.,x;
 
 	fprintf(stderr,"Set rotamers close to those of PDB\n");
@@ -598,7 +618,8 @@ void SetRotamersSimilarToPDB(int nc, struct s_polymer *p, struct atom_s *a, int 
 			{
 				iaa = (((p+ic)->back)+i)->iaa;
 
-				// find positions in the pdb
+				// find positions in the pdb (the atoms missing in the pdb are left out of the comparison: it stopped at the first)
+				nfound = 0;
 				for(is=1;is< (((p+ic)->back)+i)->nside; ++is)				// loop on sides of polymer, except CB
 				{
 					found=0;
@@ -606,20 +627,26 @@ void SetRotamersSimilarToPDB(int nc, struct s_polymer *p, struct atom_s *a, int 
 					{
 						if ( (a+ipdb)->chain == ic && (a+ipdb)->iaa == iaa && 
 							!strcmp((a+ipdb)->atom,((((((p+ic)->back)+i)->side)+is)->type) ) )
-						{ CopyVector(&((a+ipdb)->pos),pdb+is-1); found=1; }		// this contains the corresponding positions in the pdb
+						{ CopyVector(&((a+ipdb)->pos),pdb+nfound); found=1; }		// this contains the corresponding positions in the pdb
 					}
-					if (found==0) Error("Cannot find atom in SetRotamersSimilarToPDB");
+					if (found) { map[nfound] = is; nfound ++; }
+					else
+					{
+						fprintf(stderr,"WARNING: atom %s of residue %d %s (chain %d) is not in the pdb\n",((((((p+ic)->back)+i)->side)+is)->type),
+								iaa,(((p+ic)->back)+i)->aa,ic);
+						nmiss ++;
+					}
 				}
 				// find the best rotamer
 				rmsd2min=99999.;
 				irotmin=0;
-				for(ir=0;ir< (((p+ic)->back)+i)->nrot;++ir)
+				for(ir=0;ir< (((p+ic)->back)+i)->nrot && nfound>0;++ir)
 				{
 					(((p+ic)->back)+i)->irot = ir;
 
 					AddSidechain(p,i,i,ic);
-					for(is=1;is<(((p+ic)->back)+i)->nside; ++is) CopyVector( &((((((p+ic)->back)+i)->side)+is)->pos),cpol+is-1 );
-					x = DumbRMSD2( pdb, cpol, (((p+ic)->back)+i)->nside-1 );
+					for(is=0;is<nfound; ++is) CopyVector( &((((((p+ic)->back)+i)->side)+map[is])->pos),cpol+is );
+					x = DumbRMSD2( pdb, cpol, nfound );
 					if (x<rmsd2min) { rmsd2min=x; irotmin=ir; };
 
 				}	
@@ -629,6 +656,7 @@ void SetRotamersSimilarToPDB(int nc, struct s_polymer *p, struct atom_s *a, int 
 				AddSidechain(p,i,i,ic);
 			}
 
+	if (nmiss>0) fprintf(stderr,"WARNING: %d sidechain atoms missing in the pdb were built from the rotamer library\n",nmiss);
 }
 
 /****************************************************************************

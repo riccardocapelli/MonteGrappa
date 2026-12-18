@@ -280,6 +280,52 @@ void Ram_Dihedrals(struct s_parms *p, struct s_potential *u)
 }
 
 /*****************************************************************************
+ Count the pairs of atoms of the structure that are within the hard core
+ the simulation will use (that of the pair of types, or the global one for
+ backbone atoms within imin and for undefined pairs): such a structure cannot
+ be a starting point. Same pairs as the simulation: not within a residue,
+ not consecutive backbone atoms.
+ *****************************************************************************/
+static int OverlapOf(struct s_potential *u, int a1, int a2, struct vector x1, struct vector x2, int tooclose)
+{
+	double r02 = (u->r0_2)[a1][a2];
+
+	if (tooclose || r02 <= 0) r02 = u->g_r0hard * u->g_r0hard;
+	return ( Dist2(x1,x2) < r02 );
+}
+
+int CountOverlaps(struct s_polymer *p, int nchains, struct s_potential *u, int nosidechain)
+{
+	int c1,c2,ib1,ib2,is1,is2,n=0,k,tooclose;
+	struct s_back *b1,*b2;
+
+	for (c1=0;c1<nchains;++c1)
+		for (c2=c1;c2<nchains;++c2)
+			for (ib1=0;ib1<(p+c1)->nback;++ib1)
+				for (ib2=(c1==c2)?ib1+1:0;ib2<(p+c2)->nback;++ib2)
+				{
+					b1 = ((p+c1)->back)+ib1;
+					b2 = ((p+c2)->back)+ib2;
+					if (c1==c2 && b1->iaa == b2->iaa) continue;
+					tooclose = (c1==c2 && ib2-ib1 <= u->g_imin);
+					k = 0;
+					if (c1!=c2 || ib2!=ib1+1) k += OverlapOf(u,b1->itype,b2->itype,b1->pos,b2->pos,tooclose);
+					if (!nosidechain)
+					{
+						for (is1=0;is1<b1->nside;++is1) k += OverlapOf(u,(b1->side+is1)->itype,b2->itype,(b1->side+is1)->pos,b2->pos,tooclose);
+						for (is2=0;is2<b2->nside;++is2) k += OverlapOf(u,b1->itype,(b2->side+is2)->itype,b1->pos,(b2->side+is2)->pos,tooclose);
+						for (is1=0;is1<b1->nside;++is1)
+							for (is2=0;is2<b2->nside;++is2)
+								k += OverlapOf(u,(b1->side+is1)->itype,(b2->side+is2)->itype,(b1->side+is1)->pos,(b2->side+is2)->pos,tooclose);
+					}
+					if (k>0 && n<10) fprintf(stderr,"WARNING: overlap between residues %d %s and %d %s (chains %d, %d)\n",b1->iaa,b1->aa,b2->iaa,b2->aa,c1,c2);
+					n += k;
+				}
+
+	return n;
+}
+
+/*****************************************************************************
  Contact map between atoms sticking out of different backbone atoms
  (nat x nat): the largest distance below r_native between atoms of each
  pair of types (0 if none)
@@ -300,9 +346,12 @@ double **ContactMap(struct s_parms *parms, struct s_polymer *p, int nchains, int
 				for (ib2=0;ib2<(p+c2)->nback;++ib2)
 					if (c1!=c2 || ib1<ib2-parms->imin)		// as in the simulation, atoms imin apart do not interact
 					{
-						// backbone-backbone interactions
+						// neither do the atoms of the same residue (they were counted with a small imin)
+						if (c1==c2 && (((p+c1)->back)+ib1)->iaa == (((p+c2)->back)+ib2)->iaa) continue;
+
+						// backbone-backbone interactions (but for consecutive atoms, which are bonded)
 						d = Dist( (((p+c1)->back)+ib1)->pos, (((p+c2)->back)+ib2)->pos );
-						if ( d < parms->rnat )
+						if ( d < parms->rnat && (c1!=c2 || ib2!=ib1+1) )
 						{
 							if (d > cm[(((p+c1)->back)+ib1)->itype][(((p+c2)->back)+ib2)->itype])			// the largest native distance of the pair of types
 								cm[(((p+c1)->back)+ib1)->itype][(((p+c2)->back)+ib2)->itype] = cm[(((p+c2)->back)+ib2)->itype][(((p+c1)->back)+ib1)->itype] = d;

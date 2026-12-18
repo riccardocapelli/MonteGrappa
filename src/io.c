@@ -2065,7 +2065,7 @@ void ReadPropensity(char *fname, struct s_potential *u)
  Read the file of H fields obtained from CoCaInE
  *****************************************************************************/
 
-void ReadHFields(char *fname, char *contstat, struct s_potential *u, struct s_polymer *polymer, int nchain, double hfs_alpha, double stdev)
+void ReadHFields(char *fname, char *contstat, struct s_potential *u, struct s_polymer *polymer, int nchain, double hfs_alpha, double stdev, int ntypes)
 {
 	FILE *fp, *contfp;
 	fp = fopen(fname,"r");
@@ -2118,6 +2118,7 @@ void ReadHFields(char *fname, char *contstat, struct s_potential *u, struct s_po
 					{
 						if (!strcmp(residuenames[i],aatype))
 						{
+							if (idtype >= ntypes) Error("More residues in the H fields file than atom types (it needs one type per residue, as atomtypes go)");
 							u->h_values[idtype] = htild/hfs_alpha/stdev/(double)maxcont[i]; // h/(alpha)
 						}
 					}

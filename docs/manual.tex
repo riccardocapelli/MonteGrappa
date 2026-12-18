@@ -500,13 +500,13 @@ library, or none), the atom types and the potential.
 \key{model}{CA, CACB, NCAC, BackCB}{all}{simplify the PDB to these atoms}
 \key{backbone_atoms}{n names}{3 N CA C}{backbone atoms (e.g.\ \kw{1 CA})}
 \key{locked_atoms}{names}{--}{backbone atoms whose dihedral is locked (after \kw{backbone_atoms})}
-\key{hydrogens}{flag}{off}{keep the hydrogens of the PDB}
+\key{hydrogens}{flag}{off}{keep the hydrogens of the PDB (not with \kw{rotamers}: the library has none)}
 \key{nosidechain}{flag}{off}{no sidechains}
 \key{rotamers}{flag}{off}{sidechains from the rotamer library \kw{rotfile}}
 \key{rotfile}{name}{--}{rotamer library (e.g.\ \kw{lib/rotamers.lib})}
-\key{pdb_rot}{flag}{off}{add the rotamer of the PDB to the library ones}
+\key{pdb_rot}{flag}{off}{add the rotamer of the PDB to the library ones (without it the structure is rebuilt with the closest library rotamers, which may overlap: \kw{grappino} warns)}
 \key{cb_pdb}{flag}{on}{keep the C$_\beta$ of the PDB (0: pseudo-C$_\beta$ in the backbone plane)}
-\key{sidescratch}{flag}{off}{build all sidechains from the library}
+\key{sidescratch}{flag}{off}{build the sidechains of C$_\alpha$ from the library, choosing the rotamer closest to the PDB (atoms missing in the PDB are built anyway)}
 \key{atomtypes}{\kw{go}, \kw{go_aa}, \kw{go_homo}, file}{required}{\kw{go}: one type per atom; \kw{go_aa}: one type per residue; \kw{go_homo}: types shared by identical chains (e.g.\ fibrils); a file: types from a library}
 \key{potential}{go, coevo, pairs}{go}{native-centric Go potential, from coevolution data (\kw{coevofile}), or from a matrix of pairs (\kw{pairsfile})}
 \key{go-energy}{e}{-1}{well depth of native contacts}
@@ -544,7 +544,9 @@ L.~Sutto, Phys.\ Rev.\ E \textbf{84}, 061910 (2011)). The input lists
 (\kw{file T column_energy column_counts}); options include \kw{ebin},
 \kw{emin}, \kw{threshold}, \kw{outfile}, \kw{gfile}, \kw{zfile},
 \kw{tmin}, \kw{tbin}, \kw{ntbin}, \kw{kb}, \kw{ignoreb}, \kw{deltat}.
-\kw{mhistogram -h} lists them all.
+\kw{mhistogram -h} lists them all. \kw{threshold} is a probability: the bins
+of each normalized histogram below it are neglected. The output starts at
+\kw{tmin}, or at the first positive temperature if \kw{tmin} is not given.
 
 \paragraph{mgp2pdb.} \texttt{mgp2pdb -i polymer.pol -o polymer.pdb} converts a
 polymer file to PDB.

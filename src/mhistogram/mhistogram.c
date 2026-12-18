@@ -166,11 +166,19 @@ void Parser(char *fname, struct param_s *p)
        {
     	   if (!p->ntemp) Error("ntemp must be defined before the list of files.");
     	   for (i=0;i<p->ntemp;i++)
-    	     if ( fscanf(fin,"%s %lf %d %d",p->nfile[i],&p->temp[i],&p->ncol1[i],&p->ncol2[i]) < 3)
-    	    	 {
-					 fprintf(stderr,"file=%s temp=%lf col1=%d col2=%d\n",p->nfile[i],p->temp[i],p->ncol1[i],p->ncol2[i]);
-					 Error("Cannot read file in inputfile");
-    	    	 }
+    	   {
+    		   // one file per line: with fscanf, a missing second column was taken from the name of the next file, if it began with a digit
+    		   do { if (fgets(aux,500,fin)==NULL) Error("The list of files is shorter than ntemp"); }
+    		   while (sscanf(aux,"%s",p->nfile[i])!=1 || aux[0]=='#');
+    		   p->ncol2[i] = 0;
+    		   if ( sscanf(aux,"%s %lf %d %d",p->nfile[i],&p->temp[i],&p->ncol1[i],&p->ncol2[i]) < 3)
+    		   {
+    			   fprintf(stderr,"line: %s",aux);
+    			   Error("Cannot read file in inputfile (needs: name, temperature, column)");
+    		   }
+    		   if (!(p->temp[i]>0)) Error("The temperature of a file is not positive");
+    		   if (p->ncol1[i]<1 || p->ncol2[i]<0) Error("The columns of a file are counted from 1");
+    	   }
        }
 
        if (!strncmp(aux,"threshold",9))
@@ -213,6 +221,15 @@ void Parser(char *fname, struct param_s *p)
     }
 
 	if (p->ntemp==0) Error("Number of temperatures is set to zero");
+	if (!(p->tbinout>0)) Error("tbin must be positive");
+	if (p->tminout<=0)							// nothing can be calculated at T<=0 (it printed a line of nan): start from the first positive temperature
+	{
+		i = (int)(-p->tminout/p->tbinout) + 1;
+		p->tminout += i * p->tbinout;
+		p->ntout -= i;
+	}
+	if (p->ntout<1) Error("No positive temperature to print (tmin, tbin, ntbin)");
+	if (p->thresh<0 || p->thresh>=1) Error("threshold is a probability, it must be in [0,1)");
 	if (p->nohisto==1 && p->ncol2[0]!=0) Error("You specified two columns to read row data. You need only one.");
 
 	if (p->debug>0) fprintf(stderr,"Debug level =\t\t%d\n",p->debug);

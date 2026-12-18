@@ -48,7 +48,7 @@
 
         #define NRESMAX		3000		// maximum number of backbone atoms
         #define NATOMMAX	60000		// maximum number of atoms
-        #define NSIDEMAX	15		// maximum number of sidechain atoms for a given backbone atom
+        #define NSIDEMAX	25		// maximum number of sidechain atoms for a given backbone atom (24 with hydrogens: ARG has 19)
         #define NROTMAX		40		// maximum number of rotamers allowed
         #define NCONTMAX	200		// maximum number of other atoms in contact with a given one (in polymer structure)
         #define NCONTMAX2	10000		// twice the number of other atoms in contact with a given one (in the moving structure, i.e. >>NCONTMAX)

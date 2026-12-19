@@ -1926,6 +1926,39 @@ int MoveMultipleFlip(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_par
 }
 
 /*****************************************************************************
+ The n chains m[] are moved rigidly together: flag them in rigch (npol
+ entries), so that the pairs of their residues keep energy and contacts
+ instead of being computed again. Returns rigch, or NULL if the pairs must
+ be computed: with rigid -1, or for a rotation in a periodic box of chains
+ that do not fit in a box whose diagonal is shorter than half a side (the
+ image of a pair could change, as in RigidFlags; a translation keeps them).
+ *****************************************************************************/
+static char *RigidChains(struct s_polymer *p, struct s_mc_parms *parms, struct s_potential *pot, int *m, int n, int rot, char *rigch)
+{
+	int i,k,is;
+	struct s_back *b;
+
+	if (parms->rigid<0) return NULL;
+	if (rot && pot->boxtype=='p')
+	{
+		double lo[3]={1e30,1e30,1e30},hi[3]={-1e30,-1e30,-1e30},d2=0;
+
+		for (k=0;k<n;++k)
+			for (i=0;i<(p+m[k])->nback;++i)
+			{
+				b = ((p+m[k])->back)+i;
+				RigidGrow(b->pos,lo,hi);
+				for (is=0;is<b->nside;++is) RigidGrow(b->side[is].pos,lo,hi);
+			}
+		for (k=0;k<3;++k) if (hi[k]>lo[k]) d2 += (hi[k]-lo[k])*(hi[k]-lo[k]);
+		if (4.*d2 >= pot->lbox*pot->lbox) return NULL;
+	}
+	memset(rigch,0,parms->npol);
+	for (k=0;k<n;++k) rigch[m[k]] = 1;
+	return rigch;
+}
+
+/*****************************************************************************
  Moves center of mass of a chain
 	 returns 1 if it could make the move, 0 if nothing was done
  *****************************************************************************/
@@ -1934,6 +1967,7 @@ int MoveCoM(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms
 {
 	int ip,ok;
 	double dx,dy,dz,deltaE;
+	char rigbuf[parms->npol],*rigch;
 
 	ip = irand(parms->npol);
 	dx = parms->dx_com * frand() - parms->dx_com / 2;
@@ -1945,7 +1979,9 @@ int MoveCoM(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms
 	#endif
 
 	// old energies
-	deltaE=-GetEnergyMonomerRange(p,0,(p+ip)->nback-1,ip);						// old energy  (iw1-1 & iw2+1 because I move their sidechains)
+	// the chain moves rigidly: the pairs of its residues keep energy and contacts
+	rigch = RigidChains(p,parms,pot,&ip,1,0,rigbuf);
+	deltaE=-GetEnergyMonomerRangeRigidChains(p,0,(p+ip)->nback-1,ip,NULL,rigch);			// old energy with the other chains
 	
 	if (!parms->nohfields)
 	{
@@ -1957,7 +1993,7 @@ int MoveCoM(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms
 	DisplaceCoM(p,ip,dx,dy,dz);
 
 	// new energy
-	deltaE+=EnergyMonomerRange(p,pot,0,(p+ip)->nback-1,ip,parms->npol,0,1,parms->nosidechains,parms->disentangle,parms->hb);
+	deltaE+=EnergyMonomerRangeRigidChains(p,pot,0,(p+ip)->nback-1,ip,parms->npol,0,1,parms->nosidechains,parms->disentangle,parms->hb,NULL,rigch);
 	
 	// new hfields
 	if (!parms->nohfields)
@@ -1999,12 +2035,14 @@ int MoveRotation(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *
 {
 	int ip,ok,idir;
 	double dtheta,deltaE;
+	char rigbuf[parms->npol],*rigch;
 	ip=irand(parms->npol);
 	
 	dtheta= parms->dtheta * (0.5 - frand());
 
-
-	deltaE = - GetEnergyMonomerRange(p,0,(p+ip)->nback-1,ip);
+	// the chain moves rigidly: the pairs of its residues keep energy and contacts
+	rigch = RigidChains(p,parms,pot,&ip,1,1,rigbuf);
+	deltaE = - GetEnergyMonomerRangeRigidChains(p,0,(p+ip)->nback-1,ip,NULL,rigch);
 
 	if (!parms->nohfields)
 		deltaE -= GetHFields(p,parms->npol);								// old H fields energy
@@ -2020,7 +2058,7 @@ int MoveRotation(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *
 
 	
 	
-	deltaE += EnergyMonomerRange(p,pot,0,(p+ip)->nback-1,ip,parms->npol,0,1,parms->nosidechains,parms->disentangle,parms->hb);
+	deltaE += EnergyMonomerRangeRigidChains(p,pot,0,(p+ip)->nback-1,ip,parms->npol,0,1,parms->nosidechains,parms->disentangle,parms->hb,NULL,rigch);
 	
 	if (!parms->nohfields)
 		deltaE += EnergyHFieldsAll(p,pot,parms);
@@ -2149,11 +2187,18 @@ static void RotateChains(struct s_polymer *p, int *members, int n, int idir, dou
  A move after which the cluster touches other chains is rejected: it would
  change the decomposition into clusters, making the reverse move impossible.
  *****************************************************************************/
+// The pairs of the chains of the cluster are kept when it moves rigidly (rigch). When they must be computed (rigch
+// is NULL: see RigidChains), each chain leaves out the chains already done, so that a pair of chains is counted
+// once: it was counted twice, which is wrong when their energy changes (rotation of a cluster that spans more
+// than half a periodic box, whose pairs change image)
+#define CLUSTERFLAGS ( rigch ? rigch : ( i>0 ? prev : NULL ) )
+
 static int MoveCluster(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_parms *parms, struct s_potential *pot, double t, int rot)
 {
 	int npol=parms->npol,member[npol],start[npol+1],cluster_of[npol],wfrom[npol],wto[npol];
-	int ncluster,ic,n,i,ok,idir=0,*m;
-	double dx=0,dy=0,dz=0,dtheta=0,deltaE=0.;
+	int ncluster,ic,n,i,ok,idir=0,held=0,*m;
+	double dx=0,dy=0,dz=0,dtheta=0,deltaE=0.,hold=0.;
+	char rigbuf[npol],prev[npol],*rigch=NULL;
 
 	if (rot) dtheta = parms->dtheta * (0.5 - frand());
 
@@ -2176,12 +2221,24 @@ static int MoveCluster(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_p
 			parms->mov ++;
 			return 0;
 		}
-		for(i=0;i<n;++i) deltaE -= GetEnergyMonomerRange(p,0,(p+m[i])->nback-1,m[i]);
+		if (!parms->nohfields) hold = GetHFields(p,npol);		// (after the shifts by box vectors, which change nothing)
+		rigch = RigidChains(p,parms,pot,m,n,1,rigbuf);			// (the cluster is in one piece here)
+		memset(prev,0,npol);
+		for(i=0;i<n;++i)
+		{
+			deltaE -= GetEnergyMonomerRangeRigidChains(p,0,(p+m[i])->nback-1,m[i],NULL,CLUSTERFLAGS);
+			prev[m[i]] = 1;
+		}
 		RotateChains(p,m,n,idir,dtheta);
 		if (p->cells)							// all chains moved before their energies are computed
 			for(i=0;i<n;++i) CellsUpdateRange(p,m[i],0,(p+m[i])->nback-1);
+		held = CellsMaskHold(p,rigch,pot->rcut,pot->boxtype=='p' ? pot->lbox : 0.);
+		memset(prev,0,npol);
 		for(i=0;i<n;++i)
-			deltaE += EnergyMonomerRange(p,pot,0,(p+m[i])->nback-1,m[i],npol,0,1,parms->nosidechains,parms->disentangle,parms->hb);
+		{
+			deltaE += EnergyMonomerRangeRigidChains(p,pot,0,(p+m[i])->nback-1,m[i],npol,0,1,parms->nosidechains,parms->disentangle,parms->hb,NULL,CLUSTERFLAGS);
+			prev[m[i]] = 1;
+		}
 	}
 	else
 	{
@@ -2190,13 +2247,31 @@ static int MoveCluster(struct s_polymer *p,struct s_polymer *oldp, struct s_mc_p
 		dx = parms->dx_clm * frand() - parms->dx_clm / 2;
 		dy = parms->dx_clm * frand() - parms->dx_clm / 2;
 		dz = parms->dx_clm * frand() - parms->dx_clm / 2;
-		for(i=0;i<n;++i) deltaE -= GetEnergyMonomerRange(p,0,(p+m[i])->nback-1,m[i]);
+		if (!parms->nohfields) hold = GetHFields(p,npol);
+		rigch = RigidChains(p,parms,pot,m,n,0,rigbuf);
+		memset(prev,0,npol);
+		for(i=0;i<n;++i)
+		{
+			deltaE -= GetEnergyMonomerRangeRigidChains(p,0,(p+m[i])->nback-1,m[i],NULL,CLUSTERFLAGS);
+			prev[m[i]] = 1;
+		}
 		for(i=0;i<n;++i) DisplaceCoM(p,m[i],dx,dy,dz);
 		if (p->cells)
 			for(i=0;i<n;++i) CellsUpdateRange(p,m[i],0,(p+m[i])->nback-1);
+		held = CellsMaskHold(p,rigch,pot->rcut,pot->boxtype=='p' ? pot->lbox : 0.);
+		memset(prev,0,npol);
 		for(i=0;i<n;++i)
-			deltaE += EnergyMonomerRange(p,pot,0,(p+m[i])->nback-1,m[i],npol,0,1,parms->nosidechains,parms->disentangle,parms->hb);
+		{
+			deltaE += EnergyMonomerRangeRigidChains(p,pot,0,(p+m[i])->nback-1,m[i],npol,0,1,parms->nosidechains,parms->disentangle,parms->hb,NULL,CLUSTERFLAGS);
+			prev[m[i]] = 1;
+		}
 	}
+
+	if (held) CellsMaskRelease(p,rigch);
+
+	// H fields: the contacts of a cluster that spans more than half a periodic box change with its rotation
+	// (they were left out: the energy drifted); the difference is exactly zero when no contact changes
+	if (!parms->nohfields) deltaE += EnergyHFieldsAll(p,pot,parms) - hold;
 
 	if (ClusterIsIsolated(p,m,n,cluster_of,ic))
 		ok = Metropolis(deltaE,t,p->tables);

@@ -469,4 +469,13 @@ struct s_cells
 	int active;			// 1 = used by EnergyMonomerRange (decided at each rebuild)
 	double box;			// side of the periodic box (0 = no periodic box)
 	int ncell;			// cells per side in the periodic box
+	unsigned long long *rmask;	// residues that CellsCandidates leaves out (rigid ones, see EnergyMonomerRangeRigid; all 0 between calls)
+	int *count,*rcount;		// (one per bucket) residues in the bucket, and those of them flagged in rmask: a bucket with only these is not visited
+	int maskheld;			// rmask was set by the move for several calls of the energy (CellsMaskHold)
+	// answers of CellsCandidates, kept by cell until a residue changes cell (or rmask changes): residues of the same cell share them
+	unsigned int cstamp;		// current generation of the answers
+	unsigned int *kstamp;		// (one per bucket) generation of the answer kept in this slot
+	int *kx,*ky,*kz,*kmasked;	// ... its cell, with or without rmask
+	int *kstart,*kn;		// ... its candidates: cbuf[kstart..kstart+kn-1] (kn=-1: too many)
+	int *cbuf,cbufn,cbufsize;	// candidates of the kept answers
 };

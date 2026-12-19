@@ -191,6 +191,7 @@ static int TotalPairEnergyCells(struct s_polymer *p, struct s_potential *u, stru
 {
 	struct s_cells *c = p->cells;
 	int g,n,k,ci,cj,i,j,tooclose,*start,*list,*ptr,nlist=0,size;
+	const int *cnd;
 
 	start = (int *) malloc((c->nres+1)*sizeof(int));
 	ptr = (int *) malloc(c->nres*sizeof(int));
@@ -202,7 +203,7 @@ static int TotalPairEnergyCells(struct s_polymer *p, struct s_potential *u, stru
 	for (g=0;g<c->nres;++g)
 	{
 		start[g] = nlist;
-		n = CellsCandidates(p,c->chain[g],c->res[g]);
+		n = CellsCandidates(p,c->chain[g],c->res[g],0,&cnd);
 		if (n < 0) { free(start); free(ptr); free(list); return 0; }
 		if (nlist+n > size)
 		{
@@ -210,7 +211,7 @@ static int TotalPairEnergyCells(struct s_polymer *p, struct s_potential *u, stru
 			list = (int *) realloc(list,size*sizeof(int));
 			if (!list) Error("Cannot allocate in TotalPairEnergyCells");
 		}
-		for (k=0;k<n;++k) list[nlist++] = c->cand[k];
+		for (k=0;k<n;++k) list[nlist++] = cnd[k];
 	}
 	start[c->nres] = nlist;
 
@@ -588,8 +589,7 @@ double EnergyPairCells(struct s_polymer *p, struct s_potential *u, int gi, int g
 		px = ax[ja] + sh.x; py = ay[ja] + sh.y; pz = az[ja] + sh.z;
 		for (k=0;k<na;++k)
 			row[k] = (px-ax[a0+k])*(px-ax[a0+k]) + (py-ay[a0+k])*(py-ay[a0+k]) + (pz-az[a0+k])*(pz-az[a0+k]);
-		if (row[0] < thr && AtomPairEnergy(p,u,at[a0],at[ja],row[0],tooclose,disentangle,record,&etot,&econt,&incontact)) goto large;
-		for (k=1;k<na;++k)
+		for (k=0;k<na;++k)
 			if (row[k] < thr && AtomPairEnergy(p,u,at[a0+k],at[ja],row[k],tooclose,disentangle,record,&etot,&econt,&incontact)) goto large;
 	}
 
@@ -701,6 +701,17 @@ double EnergyMonomerRange(struct s_polymer *p, struct s_potential *u, int from, 
  ********************************************************************/
 double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int from, int to, int ip, int npol, int shell, int update, int nosidechains, int disentangle, int hb, const char *rig)
 {
+	return EnergyMonomerRangeRigidChains(p,u,from,to,ip,npol,shell,update,nosidechains,disentangle,hb,rig,NULL);
+}
+
+/********************************************************************
+ The same, when also whole chains moved rigidly together with chain ip
+ (rigch[c]=1 for them and for ip: translations and rotations of chains
+ and clusters): the pairs of residues of these chains keep energy and
+ contacts
+ ********************************************************************/
+double EnergyMonomerRangeRigidChains(struct s_polymer *p, struct s_potential *u, int from, int to, int ip, int npol, int shell, int update, int nosidechains, int disentangle, int hb, const char *rig, const char *rigch)
+{
 	int i,j,cj,tooclose;
 	double etot=0,e;
 
@@ -714,7 +725,7 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 		//#pragma omp parallel for 
 		for (i=from;i<=to;++i)
 		{
-			if (rig && rig[i]) ResetContactsMonomerOutside(p,i,ip,rig);
+			if (rigch || (rig && rig[i])) ResetContactsMonomerOutside(p,i,ip,rig,rigch);
 			else ResetContactsMonomer(p,i,ip);
 		}
 
@@ -735,19 +746,24 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 		struct s_cells *c = p->cells;
 		double rmax,dx,dy,dz,invbox = c->box > 0 ? 1./c->box : 0.;	// (the image only decides which far pairs are skipped)
 		int ncand,k,g,gi;
+		const int *cand;
+
+		// the rigid residues are not candidates of each other (their pairs are kept)
+		if (!c->maskheld) CellsMask(p,ip,rig,rigch,1);
 
 		for (i=from;i<=to;++i)
 		{
 			gi = c->offset[ip]+i;
-			ncand = CellsCandidates(p,ip,i);
+			ncand = CellsCandidates(p,ip,i,rigch || (rig && rig[i]),&cand);
 			if (ncand<0)						// too many: all residues, in the same order
 			{
 				ncand = c->nres;
 				for (k=0;k<ncand;++k) c->cand[k] = k;
+				cand = c->cand;
 			}
 			for (k=0;k<ncand;++k)
 			{
-				g = c->cand[k];
+				g = cand[k];
 				cj = c->chain[g];
 				j = c->res[g];
 				rmax = u->rcut + c->srad[gi] + c->srad[g];				// spheres of the residues (see CellsSphere)
@@ -755,17 +771,20 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 				if (c->box > 0) { dx -= c->box*round(dx*invbox); dy -= c->box*round(dy*invbox); dz -= c->box*round(dz*invbox); }
 				if ( dx*dx + dy*dy + dz*dz > rmax*rmax ) continue;
 
-				if ( ( ip!=cj || j<from || j>to || i<j ) && !( rig && ip==cj && rig[i] && rig[j] ) )	// j in [from,to] of the same chain: i<j to count once; skip rigid pairs
+				if ( ( ip!=cj || j<from || j>to || i<j ) && !( rig && ip==cj && rig[i] && rig[j] ) && !( rigch && rigch[cj] ) )	// j in [from,to] of the same chain: i<j to count once; skip rigid pairs
 				{
 					tooclose = 0;
 					if (ip == cj && Abs(i-j) <= u->g_imin) tooclose = 1;
 					if (hb) e = EnergyPair(p,u,i,j,ip,cj,update,nosidechains,disentangle,tooclose,hb);
 					else e = EnergyPairCells(p,u,gi,g,i,j,ip,cj,update,nosidechains,disentangle,tooclose);
-					if (e>=LARGE && !disentangle) return LARGE;
+					if (e>=LARGE && !disentangle) { etot = LARGE; goto cellsdone; }
 					etot += e;
 				}
 			}
 		}
+		cellsdone:
+		if (!c->maskheld) CellsMask(p,ip,rig,rigch,0);
+		if (etot>=LARGE && !disentangle) return LARGE;
 	}
 
 	// if not shell, all residues from the compact copy of the positions
@@ -773,11 +792,14 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 	{
 		struct s_cells *c = p->cells;
 		double xi,yi,zi,ri;
-		int nhit,k,g,gi,r0=to+1,r1=from-1;
+		int nhit,k,g,gi,r0=to+1,r1=from-1,ngap=0;
 
-		if (rig)							// first and last rigid residue
+		if (rig)							// first and last rigid residue, and how many are not rigid between them (usually none)
+		{
 			for (i=from;i<=to;++i)
 				if (rig[i]) { if (i<r0) r0 = i; r1 = i; }
+			for (i=r0;i<=r1;++i) ngap += !rig[i];
+		}
 
 		for (i=from;i<=to;++i)
 		{
@@ -786,11 +808,18 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 
 			// spheres of the residues (tighter than the test at the beginning of EnergyPair); branchless, the hits keep their order
 			// (a rigid residue skips the rigid ones, whose pairs are kept)
-			if (rig && rig[i])
+			if (rigch)							// only the chains that did not move with this one
+			{
+				nhit = 0;
+				for (cj=0;cj<npol;++cj)
+					if (!rigch[cj]) nhit = CandidatesRange(c,c->offset[cj],c->offset[cj+1],xi,yi,zi,ri,u,nhit);
+			}
+			else if (rig && rig[i])
 			{
 				nhit = CandidatesRange(c,0,c->offset[ip]+r0,xi,yi,zi,ri,u,0);
-				for (g=c->offset[ip]+r0;g<=c->offset[ip]+r1;++g)
-					if (!rig[g-c->offset[ip]]) nhit = CandidatesRange(c,g,g+1,xi,yi,zi,ri,u,nhit);
+				if (ngap)
+					for (g=c->offset[ip]+r0;g<=c->offset[ip]+r1;++g)
+						if (!rig[g-c->offset[ip]]) nhit = CandidatesRange(c,g,g+1,xi,yi,zi,ri,u,nhit);
 				nhit = CandidatesRange(c,c->offset[ip]+r1+1,c->nres,xi,yi,zi,ri,u,nhit);
 			}
 			else nhit = CandidatesRange(c,0,c->nres,xi,yi,zi,ri,u,0);
@@ -799,7 +828,7 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 			{
 				cj = c->chain[c->cand[k]];
 				j = c->res[c->cand[k]];
-				if ( ( ip!=cj || j<from || j>to || i<j ) && !( rig && ip==cj && rig[i] && rig[j] ) )	// j in [from,to] of the same chain: i<j to count once; skip rigid pairs
+				if ( ( ip!=cj || j<from || j>to || i<j ) && !( rig && ip==cj && rig[i] && rig[j] ) && !( rigch && rigch[cj] ) )	// j in [from,to] of the same chain: i<j to count once; skip rigid pairs
 				{
 					tooclose = 0;
 					if (ip == cj && Abs(i-j) <= u->g_imin) tooclose = 1;
@@ -831,7 +860,7 @@ double EnergyMonomerRangeRigid(struct s_polymer *p, struct s_potential *u, int f
 					if ( (bi->pos.x-bj->pos.x)*(bi->pos.x-bj->pos.x) + (bi->pos.y-bj->pos.y)*(bi->pos.y-bj->pos.y)
 						+ (bi->pos.z-bj->pos.z)*(bi->pos.z-bj->pos.z) > rmax*rmax ) continue;
 
-					if ( ( ip!=cj || j<from || j>to || i<j ) && !( rig && ip==cj && rig[i] && rig[j] ) )	// j in [from,to] of the same chain: i<j to count once; skip rigid pairs
+					if ( ( ip!=cj || j<from || j>to || i<j ) && !( rig && ip==cj && rig[i] && rig[j] ) && !( rigch && rigch[cj] ) )	// j in [from,to] of the same chain: i<j to count once; skip rigid pairs
 					{
 						//fprintf(stderr,"energypair atomi %d di %d / %d di %d \n",i,ip,j,cj);
 						tooclose = 0;
@@ -954,9 +983,10 @@ void ResetContactsMonomer(struct s_polymer *p, int i, int ci)
 
 /********************************************************************
  As ResetContactsMonomer, but keeping the contacts of i with the
- residues of its own chain with rig[j]=1
+ residues of its own chain with rig[j]=1 (if i is one of them) and with
+ the chains with rigch[c]=1
  ********************************************************************/
-void ResetContactsMonomerOutside(struct s_polymer *p, int i, int ci, const char *rig)
+void ResetContactsMonomerOutside(struct s_polymer *p, int i, int ci, const char *rig, const char *rigch)
 {
 	struct s_back *bi = ((p+ci)->back)+i, *bn;
 	int k,neigh,cn,nk=0;
@@ -966,7 +996,7 @@ void ResetContactsMonomerOutside(struct s_polymer *p, int i, int ci, const char 
 		neigh = bi->contacts[k];
 		cn = bi->contacts_p[k];
 		bn = ((p+cn)->back)+neigh;
-		if (cn==ci && rig[neigh])						// kept, in the same order
+		if ( (rig && cn==ci && rig[i] && rig[neigh]) || (rigch && rigch[cn]) )		// kept, in the same order
 		{
 			if (nk != k)
 			{
@@ -1148,6 +1178,11 @@ double GetEnergyMonomerRange(struct s_polymer *p, int from, int to, int ip)
  ********************************************************************/
 double GetEnergyMonomerRangeRigid(struct s_polymer *p, int from, int to, int ip, const char *rig)
 {
+	return GetEnergyMonomerRangeRigidChains(p,from,to,ip,rig,NULL);
+}
+
+double GetEnergyMonomerRangeRigidChains(struct s_polymer *p, int from, int to, int ip, const char *rig, const char *rigch)
+{
 	double e=0;
 	int i,iw,j,cj;
 	
@@ -1160,7 +1195,7 @@ double GetEnergyMonomerRangeRigid(struct s_polymer *p, int from, int to, int ip,
 				j = ((((p+ip)->back)+iw)->contacts)[i];
 				cj = ((((p+ip)->back)+iw)->contacts_p)[i];
 				if ( (ip!=cj || j<from || j>to || iw<j)				// count only once contacts in [from,to] of the same chain
-					&& !(rig && ip==cj && rig[iw] && rig[j]) )
+					&& !(rig && ip==cj && rig[iw] && rig[j]) && !(rigch && rigch[cj]) )
 					e += ((((p+ip)->back)+iw)->e)[i];
 			}
 		}

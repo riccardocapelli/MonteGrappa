@@ -62,6 +62,8 @@
 
 #define CELLS_EXT_MARGIN 0.5		// slack added to the largest sidechain extent (A)
 
+static void CellsKeptAlloc(struct s_cells *c);
+
 /*****************************************************************************
  Sphere containing all the atoms of residue b (global index g): centred in
  their mean position, or in the backbone atom with radius ext if that is
@@ -128,7 +130,12 @@ void CellsAlloc(struct s_polymer *p, struct s_polymer *topo, int npol, int force
 	c->res = (int *) malloc(c->nres*sizeof(int));
 	c->cand = (int *) malloc(c->nres*sizeof(int));
 	c->mark = (unsigned long long *) calloc(c->nres/64+1,sizeof(unsigned long long));
-	if (!c->mark) Error("Cannot allocate cell list");
+	c->rmask = (unsigned long long *) calloc(c->nres/64+1,sizeof(unsigned long long));
+	if (!c->mark || !c->rmask) Error("Cannot allocate cell list");
+	c->cbufsize = 64*c->nres + 1024;
+	c->cbuf = (int *) malloc(c->cbufsize*sizeof(int));
+	if (!c->cbuf) Error("Cannot allocate cell list");
+	CellsKeptAlloc(c);
 	c->x = (double *) malloc(c->nres*sizeof(double));
 	c->y = (double *) malloc(c->nres*sizeof(double));
 	c->z = (double *) malloc(c->nres*sizeof(double));
@@ -178,13 +185,94 @@ void CellsAlloc(struct s_polymer *p, struct s_polymer *topo, int npol, int force
 	p->cells = c;
 }
 
+/*****************************************************************************
+ Arrays with one entry per bucket (hsize): counts of residues and slots of
+ the kept answers of CellsCandidates
+ *****************************************************************************/
+static void CellsKeptAlloc(struct s_cells *c)
+{
+	free(c->kstamp); free(c->kx); free(c->ky); free(c->kz); free(c->kmasked); free(c->kstart); free(c->kn); free(c->count); free(c->rcount);
+	c->count = (int *) calloc(c->hsize,sizeof(int));
+	c->rcount = (int *) calloc(c->hsize,sizeof(int));
+	if (!c->count || !c->rcount) Error("Cannot allocate cell list");
+	c->kstamp = (unsigned int *) calloc(c->hsize,sizeof(unsigned int));
+	c->kx = (int *) malloc(c->hsize*sizeof(int));
+	c->ky = (int *) malloc(c->hsize*sizeof(int));
+	c->kz = (int *) malloc(c->hsize*sizeof(int));
+	c->kmasked = (int *) malloc(c->hsize*sizeof(int));
+	c->kstart = (int *) malloc(c->hsize*sizeof(int));
+	c->kn = (int *) malloc(c->hsize*sizeof(int));
+	if (!c->kstamp || !c->kx || !c->ky || !c->kz || !c->kmasked || !c->kstart || !c->kn) Error("Cannot allocate cell list");
+	c->cstamp = 1;
+	c->cbufn = 0;
+}
+
+// forget the kept answers (a residue changed cell, or rmask changed)
+static inline void CellsKeptReset(struct s_cells *c)
+{
+	c->cbufn = 0;
+	if (++c->cstamp == 0)						// wrapped: no slot may look current
+	{
+		memset(c->kstamp,0,c->hsize*sizeof(unsigned int));
+		c->cstamp = 1;
+	}
+}
+
+/*****************************************************************************
+ Flag (set=1) or unflag (set=0) the residues that CellsCandidates leaves out
+ when asked (masked): those of chain ip with rig[i]=1 and all those of the
+ chains with rigch[c]=1 (either can be NULL). Only when the list is in use,
+ and with no residue changing cell between the two calls.
+ *****************************************************************************/
+void CellsMask(struct s_polymer *p, int ip, const char *rig, const char *rigch, int set)
+{
+	struct s_cells *c = p->cells;
+	int ic,g,d = set ? 1 : -1,linked = (c->active && !c->dirty);
+
+	if (!rig && !rigch) return;
+	for (ic=0;ic<c->npol;++ic)
+		if ( rigch ? rigch[ic] : ic==ip )
+			for (g=c->offset[ic];g<c->offset[ic+1];++g)
+				if (rigch || rig[g-c->offset[ic]])
+				{
+					if (set) c->rmask[g>>6] |= 1ULL << (g&63);
+					else c->rmask[g>>6] &= ~(1ULL << (g&63));
+					if (linked) c->rcount[c->bucket[g]] += d;
+				}
+	CellsKeptReset(c);						// the answers kept with another mask
+}
+
+/*****************************************************************************
+ A move of several chains (flagged in rigch) sets the mask once for all
+ the calls of the energy, after updating their cells (CellsUpdateRange):
+ returns 1 if it did (the list is in use), and then it must release it
+ *****************************************************************************/
+int CellsMaskHold(struct s_polymer *p, const char *rigch, double rcut, double box)
+{
+	struct s_cells *c = p->cells;
+
+	if (!c || !rigch) return 0;
+	if (c->dirty) CellsBuild(p,rcut,box);
+	if (!c->active) return 0;
+	CellsMask(p,0,NULL,rigch,1);
+	c->maskheld = 1;
+	return 1;
+}
+
+void CellsMaskRelease(struct s_polymer *p, const char *rigch)
+{
+	p->cells->maskheld = 0;
+	CellsMask(p,0,NULL,rigch,0);
+}
+
 void CellsFree(struct s_polymer *p)
 {
 	struct s_cells *c = p->cells;
 
 	if (!c) return;
 	free(c->offset); free(c->head); free(c->next); free(c->prev);
-	free(c->bucket); free(c->chain); free(c->res); free(c->cand); free(c->mark);
+	free(c->bucket); free(c->chain); free(c->res); free(c->cand); free(c->mark); free(c->rmask);
+	free(c->cbuf); free(c->count); free(c->rcount); free(c->kstamp); free(c->kx); free(c->ky); free(c->kz); free(c->kmasked); free(c->kstart); free(c->kn);
 	free(c->x); free(c->y); free(c->z); free(c->ext);
 	free(c->sx); free(c->sy); free(c->sz); free(c->srad);
 	free(c->aoff); free(c->iaa); free(c->ax); free(c->ay); free(c->az); free(c->at);
@@ -217,6 +305,7 @@ static inline int SphereBucket(struct s_cells *c, int g)
 
 static inline void CellsUnlink(struct s_cells *c, int g)
 {
+	c->count[c->bucket[g]] --;
 	if (c->prev[g] >= 0) c->next[c->prev[g]] = c->next[g];
 	else c->head[c->bucket[g]] = c->next[g];
 	if (c->next[g] >= 0) c->prev[c->next[g]] = c->prev[g];
@@ -225,6 +314,7 @@ static inline void CellsUnlink(struct s_cells *c, int g)
 static inline void CellsLink(struct s_cells *c, int g, int h)
 {
 	c->bucket[g] = h;
+	c->count[h] ++;
 	c->prev[g] = -1;
 	c->next[g] = c->head[h];
 	if (c->head[h] >= 0) c->prev[c->head[h]] = g;
@@ -270,6 +360,7 @@ void CellsBuild(struct s_polymer *p, double rcut, double box)
 			c->hsize = c->ncell*c->ncell*c->ncell;
 			c->head = (int *) realloc(c->head,c->hsize*sizeof(int));
 			if (!c->head) Error("Cannot allocate cell list");
+			CellsKeptAlloc(c);
 		}
 	}
 
@@ -280,10 +371,14 @@ void CellsBuild(struct s_polymer *p, double rcut, double box)
 	if (box > 0) ncells = c->ncell*c->ncell*c->ncell;
 	c->active = c->forced || ( c->allowed && c->nres*27./ncells + 60. < 0.5*c->nres );
 	c->dirty = 0;
+	CellsKeptReset(c);
 	if (!c->active) return;
 
-	for (h=0;h<c->hsize;++h) c->head[h] = -1;
+	for (h=0;h<c->hsize;++h) { c->head[h] = -1; c->count[h] = 0; c->rcount[h] = 0; }
 	for (g=0;g<c->nres;++g) CellsLink(c,g,SphereBucket(c,g));
+	if (c->maskheld)						// (not expected while a mask is held: count it again)
+		for (g=0;g<c->nres;++g)
+			if ((c->rmask[g>>6] >> (g&63)) & 1ULL) c->rcount[c->bucket[g]] ++;
 }
 
 /*****************************************************************************
@@ -301,6 +396,7 @@ static inline void CellsRelink(struct s_cells *c, int g)
 	{
 		CellsUnlink(c,g);
 		CellsLink(c,g,h);
+		CellsKeptReset(c);
 	}
 }
 
@@ -339,13 +435,20 @@ void CellsUpdateRange(struct s_polymer *p, int ic, int from, int to)
 
 /*****************************************************************************
  Residues (global indices, in increasing order) which can interact with
- residue i of chain ic; returns their number, the list is in c->cand.
- Returns -1 when they are so many that scanning all residues is cheaper.
+ residue i of chain ic; returns their number and the list in *cand (valid
+ until the next call). Returns -1 when they are so many that scanning all
+ residues is cheaper. With masked, the residues flagged in c->rmask are
+ left out.
+ The residues of the 27 cells are collected as bits and read in order: a
+ bucket met twice (hash collisions, two cells per side) only sets the same
+ bits again. The answer of a cell is kept until a residue changes cell
+ (CellsKeptReset): the residues of a moved segment share few cells.
  *****************************************************************************/
-int CellsCandidates(struct s_polymer *p, int ic, int i)
+int CellsCandidates(struct s_polymer *p, int ic, int i, int masked, const int **cand)
 {
 	struct s_cells *c = p->cells;
-	int ix,iy,iz,dx,dy,dz,h,k,n=0,nb=0,seen,buckets[27],g,w,wmin,wmax;
+	int ix,iy,iz,dx,dy,dz,n=0,g,w,wmin,wmax,slot,*out,bk[27];
+	unsigned int hx[3],hy[3],hz[3];
 	unsigned long long bits;
 
 	g = c->offset[ic]+i;
@@ -353,36 +456,79 @@ int CellsCandidates(struct s_polymer *p, int ic, int i)
 	iy = CellCoord(c->sy[g],c->invL);
 	iz = CellCoord(c->sz[g],c->invL);
 
-	for (dx=-1;dx<=1;++dx)
-		for (dy=-1;dy<=1;++dy)
-			for (dz=-1;dz<=1;++dz)
+	slot = CellBucket(c,ix,iy,iz);
+	if (c->kstamp[slot]==c->cstamp && c->kx[slot]==ix && c->ky[slot]==iy && c->kz[slot]==iz && c->kmasked[slot]==masked)
+	{
+		*cand = c->cbuf + c->kstart[slot];
+		return c->kn[slot];
+	}
+
+	// the 27 buckets: the hash (or the wrapped index) is combined from one term per coordinate
+	for (dx=0;dx<3;++dx)
+		if (c->box > 0)
+		{
+			w = (ix+dx-1) % c->ncell; if (w < 0) w += c->ncell; hx[dx] = (unsigned) (w*c->ncell*c->ncell);
+			w = (iy+dx-1) % c->ncell; if (w < 0) w += c->ncell; hy[dx] = (unsigned) (w*c->ncell);
+			w = (iz+dx-1) % c->ncell; if (w < 0) w += c->ncell; hz[dx] = (unsigned) w;
+		}
+		else
+		{
+			hx[dx] = (unsigned) (ix+dx-1) * 73856093u;
+			hy[dx] = (unsigned) (iy+dx-1) * 19349663u;
+			hz[dx] = (unsigned) (iz+dx-1) * 83492791u;
+		}
+	n = 0;
+	for (dx=0;dx<3;++dx)
+		for (dy=0;dy<3;++dy)
+			for (dz=0;dz<3;++dz)
 			{
-				h = CellBucket(c,ix+dx,iy+dy,iz+dz);
-				seen = 0;					// two neighbouring cells may share a bucket
-				for (k=0;k<nb;++k) if (buckets[k]==h) seen = 1;
-				if (seen) continue;
-				buckets[nb++] = h;
-				for (g=c->head[h];g>=0;g=c->next[g]) n++;
+				bk[n] = (c->box > 0) ? (int) (hx[dx]+hy[dy]+hz[dz]) : (int) ( (hx[dx]^hy[dy]^hz[dz]) & (unsigned) c->mask );
+				n ++;
 			}
 
-	if (4*n > c->nres) return -1;
-
-	// increasing order, as the plain loop over chains and residues (same sums): mark them, then read the marks in order
+	n = 0;
 	wmin = c->nres/64; wmax = 0;
-	for (k=0;k<nb;++k)
-		for (g=c->head[buckets[k]];g>=0;g=c->next[g])
+	for (dx=0;dx<27;++dx)
+	{
+		if (masked && c->count[bk[dx]]==c->rcount[bk[dx]]) continue;	// empty, or only residues to leave out
+		for (g=c->head[bk[dx]];g>=0;g=c->next[g])
 		{
-			c->mark[g>>6] |= 1ULL << (g&63);
-			if ((g>>6) < wmin) wmin = g>>6;
-			if ((g>>6) > wmax) wmax = g>>6;
+			w = g>>6;
+			c->mark[w] |= 1ULL << (g&63);
+			if (w < wmin) wmin = w;
+			if (w > wmax) wmax = w;
 		}
+	}
+
+	for (w=wmin;w<=wmax;++w) n += __builtin_popcountll(c->mark[w]);
+
+	c->kstamp[slot] = c->cstamp; c->kx[slot] = ix; c->ky[slot] = iy; c->kz[slot] = iz; c->kmasked[slot] = masked;
+	c->kstart[slot] = c->cbufn;
+	*cand = c->cbuf + c->cbufn;
+	if (4*n > c->nres)
+	{
+		for (w=wmin;w<=wmax;++w) c->mark[w] = 0;
+		return (c->kn[slot] = -1);
+	}
+	if (c->cbufn + n > c->cbufsize)
+	{
+		c->cbufsize = 2*(c->cbufn + n);
+		c->cbuf = (int *) realloc(c->cbuf,c->cbufsize*sizeof(int));
+		if (!c->cbuf) Error("Cannot allocate cell list");
+	}
+	out = c->cbuf + c->cbufn;
+	*cand = out;
+
 	n = 0;
 	for (w=wmin;w<=wmax;++w)
 	{
-		for (bits=c->mark[w]; bits; bits &= bits-1) c->cand[n++] = (w<<6) + __builtin_ctzll(bits);
+		bits = c->mark[w];
+		if (masked) bits &= ~c->rmask[w];
+		for (; bits; bits &= bits-1) out[n++] = (w<<6) + __builtin_ctzll(bits);
 		c->mark[w] = 0;
 	}
-	return n;
+	c->cbufn += n;
+	return (c->kn[slot] = n);
 }
 
 /*****************************************************************************

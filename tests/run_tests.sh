@@ -273,6 +273,10 @@ group_echeck() {
 		mg ec_many_$pot many.pol $pot "nchains 40\nnosidechain\nnodihpot\nnoangpot\nTemp 1.0\nseed 3\nnstep 3000\necheck\nflip 1\npivot 5\nmovecom 5\nmoverot 5\ncomcluster 3\nrotcluster 3\nnprinttrj 100000\nnprinte 100000\nnprintlog 100000\n"
 		if [ $? -eq 0 ] && ! grep -q ECHECK $WORK/ec_many_$pot/stderr.log && sanitizer_ok $WORK/ec_many_$pot; then echo PASS; else echo "FAIL many: cluster moves"; fi > $WORK/ec_result_many_40chains_${pot%.pot}
 	done
+	# a cluster that spans more than half a periodic box, with H fields: its rotation changes the images of its
+	# pairs (the pairs between its chains were counted twice, and the H fields not at all: the energy drifted)
+	mg ec_cluster_pbc two.pol two_hf_pbc.pot "nchains 2\nTemp 1.0\nseed 1\nnstep 5000\necheck\nsidechain 1\nflip 1\npivot 2\nmovecom 2\nmoverot 2\ncomcluster 3\nrotcluster 3\nnprinttrj 100000\nnprinte 100000\nnprintlog 100000\n"
+	if [ $? -eq 0 ] && ! grep -q ECHECK $WORK/ec_cluster_pbc/stderr.log && sanitizer_ok $WORK/ec_cluster_pbc; then echo PASS; else echo "FAIL two: cluster in a periodic box"; fi > $WORK/ec_result_cluster_wide_pbc
 	for r in $WORK/ec_result_*; do
 		name=$(basename $r | sed 's/^ec_result_//')
 		if [ "$(cat $r)" = PASS ]; then pass "echeck $name"; else fail "echeck $name" "$(cat $r | sed 's/^FAIL [^:]*://')"; fi

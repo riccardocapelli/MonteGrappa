@@ -110,8 +110,13 @@ Each
 version is compiled in its own directory \kw{obj/<version>}. The code is
 always compiled with \kw{-ffp-contract=off}, so that the arithmetic (and
 hence a trajectory with a given seed) is the same on all platforms.
-\kw{make OPENMP=1} enables an experimental OpenMP parallelization of the
-total energy (with the same results as the serial version).
+\kw{make OPENMP=1} enables an OpenMP parallelization of the total energy
+recomputed without the cell list (\kw{echeck}, \kw{cells 0}), for systems
+of at least 256 backbone atoms; its objects are in \kw{obj/<version>\_OMP}.
+The moves are not parallel: a run takes the same time and gives the same
+trajectory with any number of threads (\kw{OMP\_NUM\_THREADS}), so OpenMP
+is of use only to test large systems. With MPI set
+\kw{OMP\_NUM\_THREADS=1}, or each replica starts its own threads.
 
 \kw{make check} runs the test suite (about one minute): errors on wrong
 input, bitwise regression of trajectories, consistency of the incremental

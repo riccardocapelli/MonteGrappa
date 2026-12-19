@@ -28,9 +28,11 @@ GSL_CFLAGS ?= -I$(GSL_PREFIX)/include
 GSL_LIBS   ?= -L$(GSL_PREFIX)/lib -lgsl -lgslcblas
 
 # OpenMP (experimental): make OPENMP=1 (needs a compiler supporting -fopenmp)
+# (objects of their own, obj/<version>_OMP, so that the two builds do not mix)
 ifeq ($(OPENMP),1)
   CFLAGS += -fopenmp
   LDLIBS += -fopenmp
+  OMPSUF  = _OMP
 endif
 
 SRCDIR = src
@@ -65,7 +67,7 @@ endif
 # no fused multiply-add: the same arithmetic on all platforms (also with CFLAGS from the environment)
 override CFLAGS += -ffp-contract=off
 
-OBJDIR = obj/$(version)
+OBJDIR = obj/$(version)$(OMPSUF)
 MC_OBJ = $(MC_SRC:%=$(OBJDIR)/%.o)
 
 # the tools are built with the sanitizers too in the ASAN version (objects and names of their own)
@@ -73,7 +75,7 @@ ifeq ($(version),ASAN)
   TOOLDIR = $(OBJDIR)
   TOOLSUF = _asan
 else
-  TOOLDIR = obj/TOOLS
+  TOOLDIR = obj/TOOLS$(OMPSUF)
   TOOLSUF =
 endif
 GRAPPINO_BIN = $(BINDIR)/grappino$(TOOLSUF)
@@ -110,13 +112,13 @@ $(MGP2PDB_BIN): $(MGP2PDB_OBJ) | $(BINDIR)
 $(DCD2PDB_BIN): $(TOOLDIR)/dcd2pdb.o | $(BINDIR)
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ -o $@ $(LDLIBS)
 
-obj/TOOLS/%.o: $(SRCDIR)/%.c | obj/TOOLS
+obj/TOOLS$(OMPSUF)/%.o: $(SRCDIR)/%.c | obj/TOOLS$(OMPSUF)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 mhistogram: | $(BINDIR)
 	$(MAKE) -C src/mhistogram CC="$(CC)" GSL_CFLAGS="$(GSL_CFLAGS)" GSL_LIBS="$(GSL_LIBS)"
 
-$(BINDIR) $(OBJDIR) obj/TOOLS:
+$(BINDIR) $(OBJDIR) obj/TOOLS$(OMPSUF):
 	mkdir -p $@
 
 all:
@@ -145,7 +147,7 @@ check-stat:
 	tests/run_tests.sh stat
 
 cleanobj:
-	rm -rf obj/SERIAL obj/STEMPERING obj/STASAN obj/MPI obj/ASAN obj/TOOLS
+	rm -rf obj/SERIAL obj/STEMPERING obj/STASAN obj/MPI obj/ASAN obj/TOOLS obj/*_OMP
 	rm -f src/mhistogram/*.o
 
 clean: cleanobj

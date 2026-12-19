@@ -250,9 +250,6 @@ double TotalEnergy(struct s_polymer *p, struct s_potential *u, struct s_mc_parms
 	if (p->cells) CellsBuild(p,u->rcut,u->boxtype=='p' ? u->lbox : 0.);
 
 	if (update)
-		#ifdef _OPENMP
-		#pragma omp parallel for private(i,j)
-		#endif
 		  for (ci=0;ci<npol;++ci)
 			for (i=0;i<(p+ci)->nback;++i)
                   {
@@ -281,9 +278,33 @@ double TotalEnergy(struct s_polymer *p, struct s_potential *u, struct s_mc_parms
 	else
 	{
 	#ifdef _OPENMP
+	// one row for each backbone atom (ci,i), with its pairs (cj,j) that follow it: the rows are independent, also in a
+	// single chain. Their energies are added in the order of the rows, so the sum does not depend on the number of threads
+	// (it can differ from that of the serial version in the last digits, because the order of the sum is another)
+	int irow,nrow=0,*rowc,*rowi;
 	int recording = (p->op && p->op->record);			// recording a frame adds to the shared contacts of the frame
-	#pragma omp parallel for private(cj,i,j,tooclose) reduction(+:etot) if(!recording)
-	#endif
+	double *erow,e;
+	for (ci=0;ci<npol;++ci) nrow += (p+ci)->nback;
+	rowc = (int *) malloc((nrow+1)*sizeof(int)); rowi = (int *) malloc((nrow+1)*sizeof(int)); erow = (double *) malloc((nrow+1)*sizeof(double));
+	if (!rowc || !rowi || !erow) Error("Cannot allocate the rows of TotalEnergy");
+	for (irow=0,ci=0;ci<npol;++ci)
+		for (i=0;i<(p+ci)->nback;++i) { rowc[irow] = ci; rowi[irow] = i; ++irow; }
+	#pragma omp parallel for private(ci,cj,i,j,tooclose,e) schedule(dynamic,8) if(!recording && nrow>=OMP_MINROWS)
+	for (irow=0;irow<nrow;++irow)
+	{
+		ci = rowc[irow]; i = rowi[irow]; e = 0;
+		for (cj=ci;cj<npol;++cj)
+			for (j=(cj==ci ? i+1 : 0);j<(p+cj)->nback;++j)
+			{
+				tooclose = 0;
+				if (ci==cj && j-i <= u->g_imin ) tooclose = 1;
+				e += EnergyPair(p,u,i,j,ci,cj,update,nosidechains,parms->disentangle,tooclose,parms->hb);
+			}
+		erow[irow] = e;
+	}
+	for (irow=0;irow<nrow;++irow) etot += erow[irow];
+	free(rowc); free(rowi); free(erow);
+	#else
 	for (ci=0;ci<npol;++ci)                                     // loops on polymers
             for (cj=ci;cj<npol;++cj)
                   for (i=0;i<(p+ci)->nback;++i)             // loops on backbone atoms of each polymer
@@ -294,6 +315,7 @@ double TotalEnergy(struct s_polymer *p, struct s_potential *u, struct s_mc_parms
                                     if (ci==cj && j-i <= u->g_imin ) tooclose = 1;
                                     etot += EnergyPair(p,u,i,j,ci,cj,update,nosidechains,parms->disentangle,tooclose,parms->hb);
                              }
+	#endif
 	}
 	if (debug>0 && iproc==0) fprintf(parms->flog," Epairs = %lf\n",etot);
 
@@ -323,9 +345,6 @@ double TotalEnergy(struct s_polymer *p, struct s_potential *u, struct s_mc_parms
 		}
 		else
 		{
-		#ifdef _OPENMP
-		#pragma omp parallel for shared(ebox) private(i) reduction(+:eang,edih,ehfs)
-		#endif
 			for (ci=0;ci<npol;++ci)
 			{
 				for (i=0;i<(p+ci)->nback;++i)

@@ -51,12 +51,13 @@ not) and set the variable
 
 	$ export OMP_NUM_THREADS=N
 
-where N is the number of threads you want to use. Only the calculation
-of the total energy of systems of several chains (done when a frame is
-recorded for the optimization of the potential, at the exchanges and by
-echeck) is parallel, over the chains: the Monte Carlo moves are not, so
-a run of a single chain gains nothing. Always test your configuration
-before running long simulations.
+where N is the number of threads you want to use. Only the total
+energy recomputed without the cell list (echeck, cells 0) is parallel,
+for systems of at least 256 backbone atoms, also of a single chain. The
+Monte Carlo moves are not parallel: a run takes the same time and gives
+the same trajectory with any number of threads, so OpenMP is of use
+only to test large systems. With MPI set OMP_NUM_THREADS=1, or each
+replica starts its own threads.
 
 ================ CUSTOM INSTALLATION ====================================
 

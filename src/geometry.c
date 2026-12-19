@@ -937,9 +937,6 @@ void CopyPolymer(struct s_polymer *from, struct s_polymer *to, int cfrom, int ct
 	(to+cto)->nback = (from+cfrom)->nback;
 	(to+cto)->etot = (from+cfrom)->etot;
 	strcpy((to+cto)->title,(from+cfrom)->title);
-	#ifdef _OPENMP
-	#pragma omp parallel for private(j,k)
-	#endif
 	for (i=0;i<(from+cfrom)->nback;++i)
 	{
 		(((to+cto)->back)+i)->ia = (((from+cfrom)->back)+i)->ia;

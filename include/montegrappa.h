@@ -139,6 +139,7 @@ static inline double Dist2S(struct vector a, struct vector b, struct vector s)
 
 #ifdef _OPENMP
 #define ACTIVE_OPENMP
+#define OMP_MINROWS 256			// TotalEnergy uses the threads from this number of backbone atoms (below, starting them costs more)
 #endif
 
 #ifdef ACTIVE_MPI

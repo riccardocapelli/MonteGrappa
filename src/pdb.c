@@ -504,6 +504,19 @@ void CreateTopology(struct atom_s *a, int n, int **top, double thresh, int debug
 	for(i=0;i<n;++i)
 		for(j=i+1;j<n;++j)
 			if ( (a+i)->chain == (a+j)->chain )					// must be the same chain
+			{
+			 // the bead of a sidechain (models CASC and BackSC) is bound to the CA of its residue, whatever their distance,
+			 // and to nothing else (it can be within thresh of another bead or of the backbone)
+			 if ( !strcmp((a+i)->atom,"SC") || !strcmp((a+j)->atom,"SC") )
+			 {
+				if ( (a+i)->iaa == (a+j)->iaa && ( !strcmp((a+i)->atom,"CA") || !strcmp((a+j)->atom,"CA") ) )
+				{
+					top[i][j]=1;
+					top[j][i]=1;
+					c++;
+				}
+				continue;
+			 }
 			 if (Dist((a+i)->pos,(a+j)->pos)<thresh)			// bonded if dist<thresh
 				 if ( !(!strcmp((a+i)->aa,"PRO") && !strcmp((a+i)->atom,"N") && !strcmp((a+j)->atom,"CD")) &&
 						  !(!strcmp((a+i)->aa,"PRO") && !strcmp((a+j)->atom,"N") && !strcmp((a+i)->atom,"CD")) &&	// if PRO, assign backbone to CA even if it comes later
@@ -516,6 +529,7 @@ void CreateTopology(struct atom_s *a, int n, int **top, double thresh, int debug
 
 					if (debug>2) fprintf(stderr,"\t%d%s(%d%s) - %d%s(%d%s)\n",i,(a+i)->atom,(a+i)->iaa,(a+i)->aa,j,(a+j)->atom,(a+j)->iaa,(a+j)->aa);
 				 }
+			}
 
 	fprintf(stderr,"Found %d covalent bond to define the molecule topology\n",c);
 }
@@ -692,8 +706,61 @@ void CopyPDB(struct atom_s *from, struct atom_s *to, int n)
 	}
 }
 
+/*****************************************************************************
+ Turn a full pdb into a model with one bead for each sidechain, at the centroid
+ of its heavy atoms (all the atoms of the residue but N, CA, C, O, OXT and the
+ hydrogens), named SC and placed after the CA as the CB of CACB and BackCB.
+ Glycine has none. back=0: CA and bead (CASC); back=1: N, CA, C and bead (BackSC).
+ A contact between two long sidechains, whose CB are far apart, is then a short
+ distance between two beads
+ *****************************************************************************/
+int PDB2Centroid(struct atom_s *pdb, struct atom_s *ca, int n, int back)
+{
+	int i,j,k=0,nsc;
+	struct vector cm;
+	char *a;
+
+	for(i=0;i<n;++i)
+	if ( !strcmp( (pdb+i)->atom, "CA" ) || ( back && ( !strcmp( (pdb+i)->atom, "N" ) || !strcmp( (pdb+i)->atom, "C" ) ) ) )
+	{
+		strcpy((ca+k)->aa,(pdb+i)->aa);
+		strcpy((ca+k)->atom,(pdb+i)->atom);
+		(ca+k)->chain = (pdb+i)->chain;
+		(ca+k)->iaa = (pdb+i)->iaa;
+		(ca+k)->pos = (pdb+i)->pos;
+		++k;
+		if ( strcmp( (pdb+i)->atom, "CA" ) || !strcmp((pdb+i)->aa,"GLY") ) continue;
+
+		nsc=0;
+		cm.x=0; cm.y=0; cm.z=0;
+		for(j=0;j<n;++j)
+		if ( (pdb+j)->iaa == (pdb+i)->iaa && (pdb+j)->chain == (pdb+i)->chain )
+		{
+			a = (pdb+j)->atom;
+			if ( !strcmp(a,"N") || !strcmp(a,"CA") || !strcmp(a,"C") || !strcmp(a,"O") || !strcmp(a,"OXT") ) continue;
+			if ( a[0]=='H' || ( a[0]>='0' && a[0]<='9' && a[1]=='H' ) ) continue;
+			cm.x += ((pdb+j)->pos).x;
+			cm.y += ((pdb+j)->pos).y;
+			cm.z += ((pdb+j)->pos).z;
+			nsc ++;
+		}
+		if (nsc==0) { fprintf(stderr,"chain %d residue %d %s\n",(pdb+i)->chain,(pdb+i)->iaa,(pdb+i)->aa); Error("Missing sidechain in the pdb (models CASC and BackSC need its heavy atoms)"); }
+		strcpy((ca+k)->aa,(pdb+i)->aa);
+		strcpy((ca+k)->atom,"SC");
+		(ca+k)->chain = (pdb+i)->chain;
+		(ca+k)->iaa = (pdb+i)->iaa;
+		cm.x /= nsc;
+		cm.y /= nsc;
+		cm.z /= nsc;
+		(ca+k)->pos = cm;
+		++k;
+	}
+
+	return k;
+}
+
 /****************************************************************************
- Generate a CA, CACB, NCAC model for a pdb
+ Generate a CA, CACB, NCAC, BackCB, CASC, BackSC model for a pdb
  *****************************************************************************/
 int SimplifyPDB(struct atom_s *x, int n, char *model)
 {
@@ -706,6 +773,8 @@ int SimplifyPDB(struct atom_s *x, int n, char *model)
 	else if (!strcmp(model,"CACB")) m = PDB2CACB(x,y,n);
     else if (!strcmp(model,"NCAC")) m = PDB2NCAC(x,y,n);
 	else if (!strcmp(model,"BackCB")) m = PDB2BackCB(x,y,n);
+	else if (!strcmp(model,"CASC")) m = PDB2Centroid(x,y,n,0);
+	else if (!strcmp(model,"BackSC")) m = PDB2Centroid(x,y,n,1);
 	else Error("Model not defined in SimplifyPDB");
 
 	CopyPDB(y,x,m);

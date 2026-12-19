@@ -524,6 +524,26 @@ group_tools() {
 		cb_pol=$(awk '$1~/^[0-9]+$/ && NF==11 && $3=="CB" && $6==2 && $7==15 {printf "%.3f %.3f %.3f", $8, $9, $10}' $d/m.pol)
 		if grep -q "in 16 chains" $d/g.log && grep -q "^splice 0.700000 0.500000" $d/m.pot && [ -n "$cb_pdb" ] && [ "$cb_pdb" = "$cb_pol" ]
 		then pass "grappino splice, CACB of many chains, multi-model pdb"; else fail "grappino splice, CACB of many chains, multi-model pdb" "see $d (CB pdb '$cb_pdb', pol '$cb_pol')"; fi
+
+		# models with a bead at the centroid of the heavy atoms of each sidechain (BackSC, CASC): one bead for each of
+		# the 176 residues, bound to its CA whatever the distance (up to 3.8 A for a tyrosine), at the centroid of the
+		# pdb (the hydrogens of the pdb do not count); montegrappa is consistent on it; an unknown model is an error
+		d=$WORK/grappino_sc; mkdir -p $d; cp $DATA/ttr_protofilament.pdb $d/
+		printf "pdbfile ttr_protofilament.pdb\nmodel BackSC\nbackbone_atoms 3 N CA C\nlocked_atoms N\natomtypes go\nimin 8\npotential go\nr_hardcore 2.0\nr_native 6.5\ngo-energy -1.0\npolfile s.pol\npotfile s.pot\n" > $d/s.in
+		sed -e 's/BackSC/CASC/' -e 's/backbone_atoms 3 N CA C/backbone_atoms 1 CA/' -e '/locked_atoms/d' -e 's/imin 8/imin 3/' -e 's/s\.po/c.po/g' $d/s.in > $d/c.in
+		sed -e 's/BackSC/BackSc/' $d/s.in > $d/x.in
+		( cd $d && $GRAPPINO s.in > g.log 2>&1 && $GRAPPINO c.in > gc.log 2>&1; $GRAPPINO x.in > gx.log 2>&1; $ROOT/bin/mgp2pdb -i s.pol -o s.pdb > m.log 2>&1 )
+		par $d/run.par "nchains 16\nseed 2\nnstep 2000\nTemp 0.5\nflip 2\npivot 1\nmovecom 1\necheck\nnprinttrj 1000\nnprinte 1000\nnprintlog 1000\n"
+		( cd $d && "$MG" s.pol s.pot run.par > o.log 2> e.log; "$MG" c.pol c.pot run.par > oc.log 2> ec.log )
+		sc_pdb=$(awk '/^ATOM/ { k=substr($0,22,5); if (k0=="") k0=k; if (k!=k0) exit; a=substr($0,13,4); gsub(/ /,"",a);
+			if (a=="N"||a=="CA"||a=="C"||a=="O"||a=="OXT"||a~/^[0-9]?H/) next; x+=substr($0,31,8); y+=substr($0,39,8); z+=substr($0,47,8); n++ }
+			END { printf "%.2f %.2f %.2f", x/n, y/n, z/n }' $d/ttr_protofilament.pdb)
+		sc_pol=$(awk '/^ATOM/ && substr($0,13,4)==" SC " {printf "%.2f %.2f %.2f", substr($0,31,8), substr($0,39,8), substr($0,47,8); exit}' $d/s.pdb)
+		rmax=$(awk '/rotamers/{f=1;next} /^\[/{f=0} f && NF>5 && $(NF-4)=="SC" && $NF>m {m=$NF} END{printf "%.1f", m}' $d/s.pol)
+		if [ "$(awk '/rotamers/{f=1;next} /^\[/{f=0} f && NF>5 && $(NF-4)=="SC"' $d/s.pol | wc -l)" -eq 176 ] && [ "$(awk '/rotamers/{f=1;next} /^\[/{f=0} f && NF>5 && $(NF-4)=="SC"' $d/c.pol | wc -l)" -eq 176 ] && \
+		   [ -n "$sc_pdb" ] && [ "$sc_pdb" = "$sc_pol" ] && [ "$rmax" = "3.8" ] && grep -q "Unknown model" $d/gx.log && \
+		   grep -q "Final" $d/e.log && grep -q "Final" $d/ec.log && ! grep -q ECHECK $d/e.log && ! grep -q ECHECK $d/ec.log
+		then pass "grappino models with sidechain centroids (BackSC, CASC)"; else fail "grappino models with sidechain centroids (BackSC, CASC)" "see $d (centroid pdb '$sc_pdb', pol '$sc_pol', largest CA-SC '$rmax')"; fi
 	fi
 	if [ -x $ROOT/bin/mgp2pdb ]; then
 		d=$WORK/mgp2pdb; mkdir -p $d

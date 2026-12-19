@@ -43,9 +43,11 @@ int main(int argc, char *argv[])
 	pdb = AlloAtoms(NATOMMAX);
 	npdb = ReadPDB(pdb,p->pdbfile,p->hydrogens,&nchain,&nbackmax,p);
 
-    // if needed, simplify the pdb (e.g. CA, CACB, NCAC, BackCB)
-	if (!strcmp(p->model,"CA") || !strcmp(p->model,"CACB") || !strcmp(p->model,"NCAC") || !strcmp(p->model,"BackCB"))
+    // if needed, simplify the pdb (e.g. CA, CACB, NCAC, BackCB, CASC, BackSC)
+	if (!strcmp(p->model,"CA") || !strcmp(p->model,"CACB") || !strcmp(p->model,"NCAC") || !strcmp(p->model,"BackCB")
+		|| !strcmp(p->model,"CASC") || !strcmp(p->model,"BackSC"))
             npdb = SimplifyPDB(pdb,npdb,p->model);
+	else if (strcmp(p->model,"all")) { fprintf(stderr,"model %s\n",p->model); Error("Unknown model (all, CA, CACB, NCAC, BackCB, CASC, BackSC)"); }
     
 	// load rotamers
     
@@ -223,6 +225,7 @@ void Parse(FILE *fp, struct s_parms *p)
 	for(i=0;i<100;++i) p->move_a[i]=1;
 	p->debug=0;
 	p->rotamers=0;
+	strcpy(p->model,"all");
 	p->cb_pdb = 1;			// keep the CB of the pdb ("cb_pdb 0": pseudo-CB in the backbone plane)
 	p->pdb_rot = 0;
 	p->go_dih = 0;

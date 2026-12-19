@@ -502,7 +502,7 @@ library, or none), the atom types and the potential.
 \key{pdbfile}{name}{required}{input structure}
 \key{polfile}{name}{\kw{polymer.pol}}{output polymer file}
 \key{potfile}{name}{\kw{potential.pot}}{output potential file}
-\key{model}{CA, CACB, NCAC, BackCB}{all}{simplify the PDB to these atoms}
+\key{model}{CA, CACB, NCAC, BackCB, CASC, BackSC}{all}{simplify the PDB to these atoms. \kw{CASC} (C$_\alpha$) and \kw{BackSC} (N, C$_\alpha$, C) add for each residue but glycine a bead \kw{SC} at the centroid of the heavy atoms of its sidechain, bound to the C$_\alpha$: two long sidechains in contact, whose C$_\beta$ can be 10 \AA{} apart, have their beads close. Another name is an error}
 \key{backbone_atoms}{n names}{3 N CA C}{backbone atoms (e.g.\ \kw{1 CA})}
 \key{locked_atoms}{names}{--}{backbone atoms whose dihedral is locked (after \kw{backbone_atoms})}
 \key{hydrogens}{flag}{off}{keep the hydrogens of the PDB (not with \kw{rotamers}: the library has none)}

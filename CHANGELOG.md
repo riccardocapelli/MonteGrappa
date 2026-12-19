@@ -100,6 +100,7 @@ faster engine.
 - `trjformat F`: format of the trajectory: pdb (default) or dcd. The dcd file `<traj>.dcd` is binary, single precision, with the unit cell in a periodic box (read by VMD, MDAnalysis, mdtraj); the names of its atoms are in `<traj>_top.pdb`, the initial structure in the same order. `dcd2pdb traj_top.pdb traj.dcd [first [last [stride]]]` converts it to pdb. A restart continues the dcd file as it does the pdb one.
 - movebias without nmul_local is an error (it did nothing)
 - Moves that change the backbone rebuild all the sidechains built from what they moved: a flip near the end of a chain did not rebuild its last oxygen, whose rotamer refers to the nitrogen two atoms before, and a later move rebuilt it as a hidden, irreversible change. echeck now also checks that every sidechain matches its rotamer. Runs with sidechains differ from before.
+- grappino `model CASC` and `model BackSC`: reduced models with one bead (`SC`) for each sidechain, at the centroid of its heavy atoms, on a backbone of CA or of N, CA, C. The bead is bound to the CA of its residue whatever their distance (up to 4-5 A for the long sidechains, beyond `r_bonded`). With the CB of `CACB` and `BackCB`, two long sidechains in contact can have their beads 10 A apart; with the centroids all the contacts of a protein are within about 7 A. A `model` that grappino does not know is now an error (it silently kept all the atoms).
 
 Checkpoints of earlier versions cannot be read.
 
